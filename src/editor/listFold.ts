@@ -1,7 +1,7 @@
 import { foldService, foldedRanges, foldState } from "@codemirror/language";
 import type { EditorState, Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import { FoldToggleWidget } from "./headingFold";
 import { listItemAtLine } from "./structure/listTree";
 import { linePrefix } from "./structure/prefix";
@@ -25,23 +25,28 @@ export interface ListFold {
   folded: boolean;
 }
 
-/** The fold range of a ListItem node, or null when there is nothing below its first line. */
-export function itemFoldRange(state: EditorState, item: SyntaxNode): { from: number; to: number } | null {
+/**
+ * The fold range of a ListItem node, or null when there is nothing below its
+ * first line. `tree` is the tree `item` came from: a decoration passes the
+ * tree as parsed so far and MUST NOT force the parse further (change:
+ * editor-scale); the fold service and the keys omit it.
+ */
+export function itemFoldRange(state: EditorState, item: SyntaxNode, tree?: Tree): { from: number; to: number } | null {
   const first = state.doc.lineAt(item.from);
   let last = state.doc.lineAt(Math.max(item.from, item.to));
   // A ListItem can end on a trailing blank line, or at the next line's start.
   // "Blank" means nothing after the line's container prefix: inside a quote a
   // line holding only `>` is blank too (change: editor-insets — lists in quotes
   // and callouts fold like any other list).
-  while (last.number > first.number && (isBlank(state, last.from) || item.to <= last.from)) {
+  while (last.number > first.number && (isBlank(state, last.from, tree) || item.to <= last.from)) {
     last = state.doc.line(last.number - 1);
   }
   return last.number > first.number ? { from: first.to, to: last.to } : null;
 }
 
 /** Whether a line holds nothing but its container prefix. */
-function isBlank(state: EditorState, lineFrom: number): boolean {
-  const p = linePrefix(state, lineFrom);
+function isBlank(state: EditorState, lineFrom: number, tree?: Tree): boolean {
+  const p = linePrefix(state, lineFrom, tree);
   return !/\S/.test(state.sliceDoc(p.end, p.line.to));
 }
 
@@ -73,14 +78,15 @@ export function foldedAt(state: EditorState, from: number): boolean {
  */
 export function listFolds(state: EditorState, from: number, to: number): ListFold[] {
   const out: ListFold[] = [];
-  progressiveTree(state).iterate({
+  const tree = progressiveTree(state);
+  tree.iterate({
     from,
     to,
     enter: (n) => {
       if (n.name !== "ListItem") return;
       const lineFrom = state.doc.lineAt(n.from).from;
       if (lineFrom < from || lineFrom > to) return;
-      const range = itemFoldRange(state, n.node);
+      const range = itemFoldRange(state, n.node, tree);
       if (range) out.push({ lineFrom, range, folded: foldedAt(state, range.from) });
     },
   });

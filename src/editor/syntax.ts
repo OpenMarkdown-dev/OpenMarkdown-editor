@@ -1,7 +1,7 @@
 import { ensureSyntaxTree, syntaxTree, syntaxTreeAvailable } from "@codemirror/language";
-import { Prec, type EditorState } from "@codemirror/state";
-import { keymap, type EditorView, type ViewUpdate } from "@codemirror/view";
-import type { Tree } from "@lezer/common";
+import { Prec, type ChangeDesc, type EditorState } from "@codemirror/state";
+import { keymap, ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
+import type { SyntaxNode, Tree } from "@lezer/common";
 
 /**
  * The ONE place the markdown syntax tree is read (spec: live-preview-editor /
@@ -15,7 +15,8 @@ import type { Tree } from "@lezer/common";
  * |   the state's own language field       |                                   |                                          |
  * | a whole-document listing               | `boundedTree(state, upto?)`       | bounded budget; says `complete` or not   |
  * | a decoration                           | `progressiveTree(state)` +        | whatever is parsed; MUST rebuild when    |
- * |                                        |   `treeChanged(update)`           |   `treeChanged` says the tree grew       |
+ * |                                        |   `treeChanged(update)`           |   `treeChanged` says the tree grew;      |
+ * |                                        |                                   |   NEVER forces the parse further         |
  * | a test / fixture state                 | `withCompleteTree(state)`         | unbounded; whole document                |
  *
  * Why it matters (docs/dev-notes.md 「语法树「半截」」): `@codemirror/language`
@@ -27,6 +28,10 @@ import type { Tree } from "@lezer/common";
  * — read. So a tree is either asked for with a named guarantee here, or not at
  * all; the gate `syntaxGate.test.ts` fails any other call to the library's
  * tree functions.
+ *
+ * What brings the parse to what the user looks at is `viewportParse` below —
+ * the one driver, in bounded slices — never a decoration (change: editor-scale;
+ * spec: live-preview-editor / 每次操作的工作量不随文档长度增长).
  */
 
 /**
@@ -174,6 +179,65 @@ export function treeChanged(update: Pick<ViewUpdate, "state" | "startState">): b
 }
 
 /**
+ * Whether the shared parse has reached `pos` — said, not done: never parses.
+ * What the viewport driver and the scale gate ask (change: editor-scale).
+ */
+export function parseReached(state: EditorState, pos: number): boolean {
+  return syntaxTreeAvailable(state, pos);
+}
+
+/** The top-level block holding `pos`, else the first one after it (null past the last). */
+function topAt(tree: Tree, pos: number): SyntaxNode | null {
+  return tree.topNode.childAfter(pos);
+}
+
+/**
+ * Where two parses of a document disagree: the range of the NEW document whose
+ * top-level blocks may differ from the old tree's mapped through `changes`, or
+ * null when nothing does (change: editor-scale, design D3). What incremental
+ * consumers (the document index, the block field) rebuild — never the whole
+ * document unless the parse really changed all of it (an opened fence).
+ *
+ * It starts at the top-level block before the first change (an edit can join
+ * the block above: a `---` under a paragraph turns it into a heading) and ends
+ * where the two trees agree again — the first top-level block past the last
+ * change that both trees have, at the same mapped place, with the same name
+ * and end (a block the old parse cut short at its end never counts). Without a doc change (the background parse grew the tree), it is
+ * the old tree's last block, which the old parse cut short, to the new end.
+ * Cost: a few `childAfter` steps (logarithmic) per block until they agree.
+ */
+export function reparsedRange(
+  oldTree: Tree,
+  newTree: Tree,
+  changes: ChangeDesc,
+): { from: number; to: number } | null {
+  if (oldTree === newTree) return null;
+  let a = -1;
+  let b = -1;
+  changes.iterChangedRanges((_fA, _tA, fromB, toB) => {
+    if (a < 0) a = fromB;
+    b = toB;
+  });
+  if (a < 0) {
+    // Growth only: from the old parse's last (cut) block to the new end.
+    if (newTree.length <= oldTree.length) return newTree.length === oldTree.length ? null : { from: 0, to: newTree.length };
+    a = b = Math.max(0, oldTree.length - 1);
+  }
+  const first = topAt(newTree, Math.max(0, a - 1));
+  const from = first ? Math.min(a, (first.prevSibling ?? first).from) : Math.min(a, newTree.length);
+  const back = changes.invertedDesc;
+  for (let c = topAt(newTree, b); c; c = c.nextSibling) {
+    if (c.from < b) continue;
+    const at = back.mapPos(c.from, 1);
+    const o = oldTree.topNode.childAfter(at);
+    if (o && o.from === at && o.name === c.name && changes.mapPos(o.to, 1) === c.to && (o.to < oldTree.length || oldTree.length >= changes.length)) {
+      return { from, to: c.from };
+    }
+  }
+  return { from, to: Math.max(b, newTree.length) };
+}
+
+/**
  * A state whose field holds the complete tree of the whole document —
  * unbounded. For test and fixture factories, which must never see a partial
  * tree whatever the machine's load.
@@ -182,3 +246,77 @@ export function withCompleteTree(state: EditorState): EditorState {
   const tree = ensureSyntaxTree(state, state.doc.length, Infinity);
   return tree ? adopt(state, tree) : state;
 }
+
+/**
+ * Milliseconds a newly opened view may parse toward its viewport before its
+ * first paint. Measured in WebKit (change: editor-scale, design D2): the parse
+ * runs at ~1 MB/s there, so this covers a note of ~200 KB opened at its end —
+ * it paints rendered in its first frame, as it always did (it used to block
+ * for the whole parse, at any size). A larger note paints its text at once and
+ * renders as `viewportParse` reaches the viewport.
+ */
+export const OPEN_PARSE_BUDGET_MS = 200;
+
+/** Milliseconds of one background slice of `viewportParse`; input runs between slices. */
+export const PARSE_SLICE_MS = 16;
+
+/**
+ * Brings the parse to the end of the viewport — the one driver (change:
+ * editor-scale, design D2). CodeMirror's own worker parses toward the viewport
+ * too, but stops after 3s per 30s, so a large note opened at its end would
+ * stay unrendered for half a minute; a decoration that forced the parse
+ * instead froze the window for the whole document. This continues ONE parse
+ * in slices of `PARSE_SLICE_MS` and yields to input between them. A slice
+ * never stops the parse short of the viewport: a parse cut at a position and
+ * resumed re-walks every block before it (Lezer's reuse is per top-level
+ * block), which made slicing quadratic in the note. The tree is published
+ * when the parse reaches the viewport, as an empty transaction (how the
+ * state's field takes it); `treeChanged` then rebuilds what reads it — the
+ * block field and the index over the region it added. The first run happens
+ * before the view's first paint with `OPEN_PARSE_BUDGET_MS`. Skipped while an
+ * IME composition is open.
+ */
+export const viewportParse = ViewPlugin.fromClass(
+  class {
+    private timer: ReturnType<typeof setTimeout> | null = null;
+    private alive = true;
+
+    constructor(private readonly view: EditorView) {
+      queueMicrotask(() => this.run(OPEN_PARSE_BUDGET_MS));
+    }
+
+    update(u: ViewUpdate) {
+      if (u.viewportChanged || u.docChanged) this.schedule();
+    }
+
+    /** Where the parse must reach: the end of the rendered viewport. */
+    private target(): number {
+      return Math.min(this.view.state.doc.length, this.view.viewport.to);
+    }
+
+    private schedule() {
+      if (this.timer || !this.alive) return;
+      if (parseReached(this.view.state, this.target())) return;
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.run(PARSE_SLICE_MS);
+      }, 0);
+    }
+
+    private run(budgetMs: number) {
+      if (!this.alive) return;
+      const view = this.view;
+      if (view.composing) return this.schedule();
+      // Continues the parse in progress (`ensureSyntaxTree` keeps it in the
+      // shared context); null until it reaches the viewport's end.
+      const tree = ensureSyntaxTree(view.state, this.target(), budgetMs);
+      if (!tree) return this.schedule();
+      if (tree !== syntaxTree(view.state)) view.dispatch({});
+    }
+
+    destroy() {
+      this.alive = false;
+      if (this.timer) clearTimeout(this.timer);
+    }
+  },
+);

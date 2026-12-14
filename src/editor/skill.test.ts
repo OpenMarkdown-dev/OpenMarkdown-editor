@@ -3,6 +3,7 @@ import {
   frontmatterChipSummary,
   frontmatterEntries,
   hasLeadingFrontmatter,
+  EDITOR_MODE_ORDER,
   nextEditorMode,
   skillFrontmatterSkeleton,
 } from "./skill";
@@ -16,10 +17,22 @@ description: Use when the user needs to extract text or fill forms in PDF files
 `;
 
 describe("nextEditorMode (spec: 编辑器三种模式)", () => {
-  it("every file cycles the same three modes", () => {
+  it("every file cycles the same three modes: read → edit → source → read", () => {
+    expect(nextEditorMode("reading")).toBe("live");
     expect(nextEditorMode("live")).toBe("source");
     expect(nextEditorMode("source")).toBe("reading");
-    expect(nextEditorMode("reading")).toBe("live");
+  });
+
+  it("the switch's order and the cycle are one order, most rendered first", () => {
+    expect(EDITOR_MODE_ORDER).toEqual(["reading", "live", "source"]);
+    for (const m of EDITOR_MODE_ORDER) {
+      const i = EDITOR_MODE_ORDER.indexOf(m);
+      expect(nextEditorMode(m)).toBe(EDITOR_MODE_ORDER[(i + 1) % 3]);
+    }
+  });
+
+  it("a retired or unknown mode restarts at live", () => {
+    expect(nextEditorMode("skill" as never)).toBe("live");
   });
 });
 

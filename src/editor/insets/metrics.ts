@@ -5,8 +5,8 @@
  * may set a left inset for a list, quote, callout or code line (gate:
  * `scripts/check-app-surface.mjs` / `editor-inset-outside-composer`).
  *
- * Every value is font-relative (`em` or `ch`), so the content zoom — which scales
- * the editor's root font size (`../contentZoom.ts`) — scales the whole scheme.
+ * Every value is font-relative (`em` or `ch`), so the editor's root font size
+ * (the `--ome-font-size` token) scales the whole scheme.
  * The quote bar's 3px is the single exception, and on purpose: it is a hairline
  * stroke, not a distance text is laid out against (spec: 选区高亮限定在文本列内 /
  * 左侧装饰条).
@@ -25,7 +25,7 @@
  *     (spec: 选区高亮…, 标题折叠); this change moves them here, it does not
  *     re-pick them.
  *   - TASK_CHECK = 0.8125em: the native checkbox's 13px at the 16px base size,
- *     kept as-is but now expressed in em so it scales with the content zoom.
+ *     kept as-is but now expressed in em so it scales with the root font size.
  *   - a list's box (`listBox`) = its widest marker's box; a list with a task
  *     is sized for the checkbox (a bullet task draws the checkbox in the
  *     bullet's place; an ordered one draws number, then checkbox). One box

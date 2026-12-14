@@ -8,7 +8,7 @@ import {
 } from "@codemirror/view";
 import { EditorState, Range, RangeSet } from "@codemirror/state";
 import { progressiveTree, treeChanged as treeGrew, treeUpTo } from "./syntax";
-import type { SyntaxNodeRef, SyntaxNode } from "@lezer/common";
+import type { SyntaxNodeRef, SyntaxNode, Tree } from "@lezer/common";
 import {
   BulletWidget,
   CalloutHeaderWidget,
@@ -41,7 +41,8 @@ import { imageEpoch, imageEpochField } from "./imageRefresh";
 import { markdownHighlightStyle } from "./theme";
 import { tags } from "@lezer/highlight";
 import { escapeMark, FORMATTING_MARKS, linkTextIsEmpty, listMarkStandIn } from "./previewConceal";
-import { isLink, linkMarkConcealable, referenceLabels, type ReferenceLabels, type SourceReader } from "./linkRefs";
+import { isLink, linkMarkConcealable, type ReferenceLabels, type SourceReader } from "./linkRefs";
+import { definedLabels } from "./docIndex";
 import { decorateInsets } from "./insets/decorate";
 import { coveredBySelection, withSelectedState } from "./selectionPaint";
 import { imageLabelOf } from "./imageAlt";
@@ -179,9 +180,15 @@ export class LivePreviewPluginValue {
     // Which bracket pairs are links: the one predicate over the reference
     // definitions the tree has reached (`linkRefs.ts`; memoised per tree).
     const read: SourceReader = (a, b) => state.sliceDoc(a, b);
-    const links = { read, labels: referenceLabels(progressiveTree(state), read) };
+    // One tree for the whole pass: what the parse has reached. Never forced
+    // further — the viewport parse (`viewportParse`, syntax.ts) brings it to
+    // the viewport and this rebuilds on `treeChanged` (change: editor-scale).
+    const tree = progressiveTree(state);
+    // Defined labels from the document index (`docIndex.ts`), kept over what
+    // each edit changed — not a walk of the whole tree per rebuild.
+    const links = { read, labels: definedLabels(state), tree };
     for (const { from, to } of ranges) {
-      progressiveTree(state).iterate({
+      tree.iterate({
         from,
         to,
         enter: (node) => this.enterNode(node, state, config, touches, conceal, deco, links),
@@ -191,7 +198,7 @@ export class LivePreviewPluginValue {
       // fills — from one composer over the line's container stack (change:
       // editor-insets). A per-line pass: a line's geometry depends on ALL its
       // containers at once, which a per-node visit cannot see.
-      decorateInsets(state, from, to, deco);
+      decorateInsets(state, tree, from, to, deco);
     }
 
     deco.sort((a, b) => a.from - b.from || a.value.startSide - b.value.startSide);
@@ -210,7 +217,7 @@ export class LivePreviewPluginValue {
     touches: (from: number, to: number) => boolean,
     conceal: (from: number, to: number, d?: Decoration, standIn?: { from: number; to: number }) => void,
     deco: Range<Decoration>[],
-    links: { read: SourceReader; labels: ReferenceLabels },
+    links: { read: SourceReader; labels: ReferenceLabels; tree: Tree },
   ): boolean | void {
     const name = node.name;
 
@@ -267,7 +274,7 @@ export class LivePreviewPluginValue {
         const source = state.sliceDoc(node.from, node.to);
         const out = attemptRender(() => renderFormula(state, mathBody(source), false));
         if (out.kind === "pending") {
-          const widget = new PendingWidget("inline", node.from, reservedSize({}), undefined, source);
+          const widget = new PendingWidget("inline", reservedSize({}), undefined, source);
           conceal(node.from, node.to, Decoration.replace({ widget }));
           return;
         }
@@ -360,7 +367,7 @@ export class LivePreviewPluginValue {
         // own `>` is read through the container prefix (`insets/stack.ts`), the
         // same reading the inset composer uses to draw its bar and tint — so a
         // callout nested in a list or another quote is recognised by both alike.
-        const callout = calloutOf(state, node.node);
+        const callout = calloutOf(state, node.node, links.tree);
         if (callout) {
           const type = callout.type;
           for (let l = first; l <= last; l++) {

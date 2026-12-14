@@ -56,12 +56,19 @@ export function skillFrontmatterSkeleton(): { text: string; caret: number } {
 }
 
 /**
- * The mode-cycle successor of `current` (spec: 编辑器三种模式). Every file —
- * skill files included — cycles live → source → reading; the skill mode retired
- * with change properties-block.
+ * The three modes in their one order (spec: 编辑器三种模式): most rendered to
+ * most raw — read, edit (live preview), source. The header's three-part switch
+ * lays its parts out in this order and the cycle command steps through it, so
+ * the two can never disagree (change: editor-margin-and-mode-switch).
+ */
+export const EDITOR_MODE_ORDER: readonly EditorMode[] = ["reading", "live", "source"];
+
+/**
+ * The mode-cycle successor of `current`: reading → live → source → reading,
+ * for every file — skill files included (the skill mode retired with change
+ * properties-block). An unknown mode starts the cycle at live, the default.
  */
 export function nextEditorMode(current: EditorMode): EditorMode {
-  const cycle: EditorMode[] = ["live", "source", "reading"];
-  const i = cycle.indexOf(current);
-  return i === -1 ? cycle[0] : cycle[(i + 1) % cycle.length];
+  const i = EDITOR_MODE_ORDER.indexOf(current);
+  return i === -1 ? "live" : EDITOR_MODE_ORDER[(i + 1) % EDITOR_MODE_ORDER.length];
 }

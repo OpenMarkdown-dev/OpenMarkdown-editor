@@ -1,5 +1,6 @@
 import { Decoration } from "@codemirror/view";
 import type { EditorState, Range } from "@codemirror/state";
+import type { Tree } from "@lezer/common";
 import { composeInset, insetStyle } from "./compose";
 import { lineContainers, newStackCache } from "./stack";
 import { CODE_INSET, FOLD_OFFSET, MARKER_GAP, TASK_CHECK, ZERO, css, sub } from "./metrics";
@@ -26,8 +27,8 @@ import { CODE_INSET, FOLD_OFFSET, MARKER_GAP, TASK_CHECK, ZERO, css, sub } from 
  * `padding-box` starts after the transparent border, which would push every bar
  * into the text (change: callout-quote-stripe-position).
  */
-export function decorateInsets(state: EditorState, from: number, to: number, deco: Range<Decoration>[]): void {
-  const cache = newStackCache();
+export function decorateInsets(state: EditorState, tree: Tree, from: number, to: number, deco: Range<Decoration>[]): void {
+  const cache = newStackCache(tree);
   const last = state.doc.lineAt(to).number;
   for (let ln = state.doc.lineAt(from).number; ln <= last; ln++) {
     const line = state.doc.line(ln);

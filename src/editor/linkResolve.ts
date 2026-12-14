@@ -10,7 +10,7 @@
  * so it can be unit-tested (dev note: editor logic lives in pure helpers).
  */
 
-import { normalizePosix } from "./imageResolve";
+import { markdownDestination, normalizePosix, safeDecode } from "./imageResolve";
 import { isScriptUrl, normalizeUrl, urlScheme } from "./safeUrl";
 
 export type LinkTarget =
@@ -33,15 +33,6 @@ export type LinkTarget =
    */
   | { kind: "blocked"; url: string; scheme: string };
 
-/** decodeURIComponent that never throws on a malformed sequence (`%`, `%zz`). */
-function safeDecode(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
-
 /**
  * Classify a link `href` relative to the open document's directory:
  * - script-capable URL (`javascript:` / `vbscript:` / `data:` …) → `blocked`;
@@ -55,10 +46,8 @@ function safeDecode(s: string): string {
  * is split off BEFORE decoding so an encoded `%23` in the filename survives.
  */
 export function resolveLinkTarget(rawHref: string, docDir: string | null): LinkTarget {
-  // A CommonMark pointy-bracket destination `[x](<…>)` arrives with its
-  // brackets (the grammar's URL node includes them); the target is inside.
-  const trimmed = rawHref.trim();
-  const href = /^<[^<>]*>$/.test(trimmed) ? trimmed.slice(1, -1).trim() : trimmed;
+  // A CommonMark pointy-bracket destination `[x](<…>)`: the target is inside.
+  const href = markdownDestination(rawHref);
   if (!href) return { kind: "unresolvable" };
 
   // Script-capable URL — refused before anything else, read as a browser

@@ -81,11 +81,19 @@ describe("editor strings gate", () => {
   it("no runtime import chain from the editor reaches the app dictionary", () => {
     const graph = buildGraph(src) as { edges: { from: string; to: string; line: number; text: string }[] };
     const parent = new Map<string, { from: string; line: number; text: string } | null>(editorFiles.map((f) => [f, null]));
+    // Adjacency once: scanning every edge for every visited node made this walk
+    // O(nodes × edges) and pushed it past the 5 s test timeout on a busy machine.
+    const out = new Map<string, typeof graph.edges>();
+    for (const e of graph.edges) {
+      const list = out.get(e.from);
+      if (list) list.push(e);
+      else out.set(e.from, [e]);
+    }
     const queue = [...editorFiles];
     while (queue.length) {
       const n = queue.shift()!;
-      for (const e of graph.edges) {
-        if (e.from !== n || parent.has(e.to)) continue;
+      for (const e of out.get(n) ?? []) {
+        if (parent.has(e.to)) continue;
         parent.set(e.to, e);
         queue.push(e.to);
       }

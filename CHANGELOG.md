@@ -7,6 +7,50 @@ while the version is 0.x, a minor version may change the public API
 The top entry's version must equal `package.json`'s: the export and the release workflow
 both refuse to publish otherwise.
 
+## 0.2.2 — 2026-12-14
+
+A table option for hosts that show edits as a line diff, line numbers in source mode, big
+documents that stay fast, and a package without internal comments. No API is removed.
+
+### Added
+
+- **`tables: { widenColumns: false }`.** In a table whose pipes line up, leaving a cell whose
+  new text no longer fits its column widens that column in every row, so one edit changes every
+  line of the table. A host that shows the user's edit as a line diff can turn this off: the
+  edited cell then gets just the table's own margin each side and no other line changes (that
+  row's pipes no longer line up with the others). The default, `true`, keeps 0.2.1's behaviour.
+  Untouched cells, compact tables and the table commands are unchanged either way
+  ([fidelity](docs/fidelity.md)).
+- **Line numbers in source mode.** `mode: "source"` numbers its lines in the left margin; the
+  text column stays where it is when you switch modes, and the caret's line number is drawn in
+  `--ome-fg`, the rest in `--ome-muted-fg`.
+
+### Fixed
+
+- **Big documents stay fast.** The work done per keystroke is bounded by what is on screen and
+  what changed, no longer by the document's length. Measured in a WebKit production build: a
+  5 MB document opens in 1.4 s instead of 9.3 s, and a keystroke in its middle takes 86 ms
+  instead of 1.5 s; a 1 MB document opens in 0.6 s instead of 2.2 s.
+- **Typing at a table's or list's edge lands where you mean.** With the caret on a table's (or
+  Properties block's) start edge, typing goes into its first cell. Text typed at the start of
+  the line right under a table or a list starts its own paragraph: the editor inserts the blank
+  line first, and one undo removes both.
+- **Enter that confirms an input-method candidate is the input method's.** In WebKit, the Enter
+  that picks a Chinese or Japanese candidate can arrive after the composition ended; in the find
+  field it jumped to the next match, and in a table cell or a property value it acted as a key
+  of the cell. The editor now leaves that Enter, and the first key within 100 ms of the composition's
+  end, to the input method, as CodeMirror does for the document itself.
+
+### Changed
+
+- **The published JavaScript carries no internal comments**, like the type declarations
+  already did; license banners and bundler hints (`@__PURE__`, `@vite-ignore`) stay. The
+  developer-only timing probes are no longer in the build at all.
+- **`--ome-radius` defaults to 8px** (was 6px). In the editor it rounds input fields, hover
+  highlights, link chips, property rows and folded-section placeholders; in
+  `@openmarkdown-dev/css` it rounds inline code, code blocks, callouts and images. Set the token
+  to keep 6px.
+
 ## 0.2.1 — 2026-11-18
 
 What re-running the five integrations on 0.2.0 found.

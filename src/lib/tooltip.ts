@@ -56,8 +56,12 @@ export function tipAttrs(text: string, opts: { name?: boolean } = {}): Record<st
     : { [TIP_ATTR]: text, "aria-description": text };
 }
 
-/** Classes of the one tip element: an inverse label chip, never a surface. */
-const TIP_CLASS = `pointer-events-none fixed z-[70] max-w-80 whitespace-pre-line rounded-md bg-foreground px-2 py-1 text-background shadow-md ${TEXT.label}`;
+/**
+ * Classes of the one tip element: an inverse label chip, never a surface. The
+ * control corner (8px — 14px would make a 24px line a pill) and NO shadow: a
+ * shadow only smears one line of dark ink (change window-chrome-refresh, Q5 / D8).
+ */
+const TIP_CLASS = `pointer-events-none fixed z-[70] max-w-80 whitespace-pre-line rounded-state bg-foreground px-2 py-1 text-background ${TEXT.label}`;
 
 /** Install the layer; returns the cleanup. Idempotent per call site (App mounts it once). */
 export function installTooltips(doc: Document = document): () => void {

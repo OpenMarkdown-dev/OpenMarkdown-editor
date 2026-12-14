@@ -173,7 +173,7 @@ function settleLanding(view: EditorView, after: EditorState, land: UndoLanding):
   }
   const hooks = view.state.facet(blockCaret);
   if (!hooks) return;
-  const block = hooks.editable(view.state).find((b) => b.from <= pos && pos <= b.to);
+  const block = blockHolding(view.state, hooks, pos);
   if (block) return hooks.enterAt(view, block, pos);
   const leave = hooks.leave(view.state);
   if (leave.length === 0) return;
@@ -203,20 +203,28 @@ export const undoLanding: Extension = ViewPlugin.define((view) => ({
  * A B block renders as one widget the caret cannot sit in, so a body caret
  * strictly inside its range — with none of its parts open — has no place on
  * screen: the browser puts its own caret after the widget, and the next key
- * types THERE while the state says otherwise. The usual way in: typing on the
- * line right under a table, which GFM makes a row of it (the table grows over
- * the caret). R2b covers undo; this is the same landing for every other
- * transaction: enter the part that holds the caret, at the caret.
+ * types THERE while the state says otherwise. Ways in: an edit that grows the
+ * table over the caret (an agent / remote edit adding a row under it; typed
+ * text there starts a paragraph instead — `separatorKeep.ts` `paragraphBreak`),
+ * → / ← onto an edge, a block at the document's start. R2b covers undo; this
+ * is the same landing for every other transaction: enter the part that holds
+ * the caret, at the caret.
  *
  * The END edge counts as inside: a caret there is drawn after the widget, on
- * the next line, yet a key typed there extends the block's last line — exactly
- * what happens when typing under a table makes the typed line its last row
- * (N8 keeps a blank line after it; change: separator-keeps-blocks). Leaving a
+ * the next line, yet a key typed there extends the block's last line. Leaving a
  * block on purpose never lands there (`exitBlock` goes to the next line start).
  *
- * Returns the block and position to enter, or null. The start edge is fine
- * (before the widget); so is any caret while a part edit is open (the part owns
- * the keys), and anything in source mode (no provider, nothing rendered).
+ * The START edge counts as inside as well. A block widget has no line before
+ * it, so the view cannot put the browser caret there: it is drawn as a bar as
+ * tall as the block, and a key typed there lands AFTER the block (measured in
+ * Chrome: `xyz` at a table's start became three lines under the table; at a
+ * front-matter block's start, a line under its closing `---`). The caret gets
+ * there by → at the end of the line above, ⌘↑ to a block on line 1, or a
+ * block that starts the document; it enters the first part, at its start.
+ *
+ * Returns the block and position to enter, or null. Any caret while a part
+ * edit is open is fine (the part owns the keys), and so is anything in source
+ * mode (no provider, nothing rendered).
  */
 export function strandedIn(
   state: EditorState,
@@ -232,9 +240,18 @@ export function strandedIn(
   // (design D4) — the caret a part left behind when Find opened stays put.
   if (bodyHasFocus === false && searchPanelOpen(state)) return null;
   const pos = sel.head;
-  const block = hooks.editable(state).find((b) => b.from < pos && pos <= b.to);
+  const block = blockHolding(state, hooks, pos);
   if (!block || hooks.leave(state).length > 0) return null;
   return { block, pos };
+}
+
+/**
+ * The rendered B block a body caret at `pos` belongs to — both edges included
+ * (see `strandedIn` for why each edge counts) — or undefined. The ONE
+ * definition R2b (`settleLanding`) and R2c (`strandedIn`) share.
+ */
+function blockHolding(state: EditorState, hooks: BlockCaretHooks, pos: number): CaretBlock | undefined {
+  return hooks.editable(state).find((b) => b.from <= pos && pos <= b.to);
 }
 
 /**

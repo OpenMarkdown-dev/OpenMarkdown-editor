@@ -96,21 +96,20 @@ describe("the carried size — an edited block keeps its last drawn height", () 
 
 describe("PendingWidget equality — a rebuild with the same answer keeps the DOM", () => {
   const min = { origin: "minimum", minHeight: "1lh" } as const;
-  it("equal on flow, start, size and content key; unequal otherwise", () => {
-    const a = new PendingWidget("block", 3, min);
-    expect(a.eq(new PendingWidget("block", 3, min))).toBe(true);
-    expect(a.eq(new PendingWidget("block", 4, min))).toBe(false);
-    expect(a.eq(new PendingWidget("inline", 3, min))).toBe(false);
-    expect(a.eq(new PendingWidget("block", 3, { origin: "remembered", size: { height: 9 } }))).toBe(false);
+  it("equal on flow, size and content key; unequal otherwise (no position: change editor-scale)", () => {
+    const a = new PendingWidget("block", min);
+    expect(a.eq(new PendingWidget("block", min))).toBe(true);
+    expect(a.eq(new PendingWidget("inline", min))).toBe(false);
+    expect(a.eq(new PendingWidget("block", { origin: "remembered", size: { height: 9 } }))).toBe(false);
     const build = () => ({}) as HTMLElement;
-    expect(new PendingWidget("block", 3, min, { key: "x", build }).eq(new PendingWidget("block", 3, min, { key: "x", build }))).toBe(true);
-    expect(new PendingWidget("block", 3, min, { key: "x", build }).eq(new PendingWidget("block", 3, min, { key: "y", build }))).toBe(false);
-    expect(new PendingWidget("inline", 3, min, undefined, "$x$").eq(new PendingWidget("inline", 3, min, undefined, "$y$"))).toBe(false);
+    expect(new PendingWidget("block", min, { key: "x", build }).eq(new PendingWidget("block", min, { key: "x", build }))).toBe(true);
+    expect(new PendingWidget("block", min, { key: "x", build }).eq(new PendingWidget("block", min, { key: "y", build }))).toBe(false);
+    expect(new PendingWidget("inline", min, undefined, "$x$").eq(new PendingWidget("inline", min, undefined, "$y$"))).toBe(false);
   });
 
   it("estimates its height from a known size, else leaves it to CodeMirror", () => {
-    expect(new PendingWidget("block", 0, { origin: "carried", size: { height: 120 } }).estimatedHeight).toBe(120);
-    expect(new PendingWidget("block", 0, min).estimatedHeight).toBe(-1);
+    expect(new PendingWidget("block", { origin: "carried", size: { height: 120 } }).estimatedHeight).toBe(120);
+    expect(new PendingWidget("block", min).estimatedHeight).toBe(-1);
   });
 });
 

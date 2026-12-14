@@ -1,5 +1,5 @@
 import { EditorSelection, type EditorState, type Line, type TransactionSpec } from "@codemirror/state";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import { treeUpTo } from "../syntax";
 import { columnOf, contentColumn } from "./columns";
 
@@ -46,11 +46,11 @@ export function itemContentCol(state: EditorState, item: SyntaxNode): number {
 }
 
 /** The Blockquote / ListItem nodes the line lies in, outermost first. */
-function containersOf(state: EditorState, line: Line): SyntaxNode[] {
+function containersOf(state: EditorState, line: Line, given: Tree | undefined): SyntaxNode[] {
   const trimmed = line.text.replace(/\s+$/, "").length;
   if (trimmed === 0) return [];
   const lead = /^\s*/.exec(line.text)![0].length;
-  const tree = treeUpTo(state, line.to);
+  const tree = given ?? treeUpTo(state, line.to);
   const found = new Map<string, SyntaxNode>();
   // The line's last character sits in its innermost block; the first non-blank
   // one catches a container that only the line start is in.
@@ -64,14 +64,21 @@ function containersOf(state: EditorState, line: Line): SyntaxNode[] {
   return [...found.values()].sort((a, b) => a.from - b.from || b.to - b.from - (a.to - a.from));
 }
 
-/** The container prefix of the line at `pos`. */
-export function linePrefix(state: EditorState, pos: number): LinePrefix {
+/**
+ * The container prefix of the line at `pos`. Keys and commands omit `tree`:
+ * they read the tree complete through the line's block (`treeUpTo`). A
+ * decoration passes the tree it renders from (`progressiveTree`, spec:
+ * live-preview-editor / 语法树只从一处取): a line the parse has not reached
+ * yet is in no container until it does, and the decoration rebuilds then —
+ * a decoration MUST NOT force the parse to the viewport (change: editor-scale).
+ */
+export function linePrefix(state: EditorState, pos: number, tree?: Tree): LinePrefix {
   const line = state.doc.lineAt(pos);
   const text = line.text;
   const marks: ContainerMark[] = [];
   let at = 0;
   let lazy = false;
-  for (const node of containersOf(state, line)) {
+  for (const node of containersOf(state, line, tree)) {
     const kind = node.name === "Blockquote" ? "quote" : "list";
     const listMark = kind === "list" ? node.getChild("ListMark") : null;
     const markerLine = !!listMark && listMark.from >= line.from && listMark.to <= line.to;

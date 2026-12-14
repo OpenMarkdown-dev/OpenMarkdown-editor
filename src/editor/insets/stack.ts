@@ -1,6 +1,5 @@
 import type { EditorState, Line } from "@codemirror/state";
-import { treeUpTo } from "../syntax";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import { linePrefix, type ContainerMark } from "../structure/prefix";
 import { parseCallout, type CalloutSuffix, type CalloutType } from "../callout";
 import { BULLET_CHARS, itemCheckbox, listBox, type Len } from "./metrics";
@@ -39,26 +38,34 @@ export interface LineContainers {
   gap: Array<[number, number]>;
 }
 
-/** Per-pass memo: callout type per quote, marker box per list. */
+/**
+ * Per-pass memo — callout type per quote, marker box per list — and the tree
+ * the pass reads. Rendering passes the tree as parsed so far
+ * (`progressiveTree`): a line past the parse is in no container until the
+ * parse reaches it, and the decoration rebuilds then (change: editor-scale).
+ */
 export interface StackCache {
   callout: Map<number, CalloutType | null>;
   listBox: Map<number, Len>;
+  tree: Tree;
 }
 
-export const newStackCache = (): StackCache => ({ callout: new Map(), listBox: new Map() });
+export const newStackCache = (tree: Tree): StackCache => ({ callout: new Map(), listBox: new Map(), tree });
 
 /**
  * A callout's type, its written suffix, where its `[!TYPE]` text starts (`from`) and
  * where the marker — suffix included — ends (`markerTo`), or null for a plain
  * quote. The one reading of a callout: rendering, insets and plain copy all
- * ask here. The suffix is part of the marker; nothing folds on it.
+ * ask here. The suffix is part of the marker; nothing folds on it. `tree` is
+ * the tree `quote` was read from.
  */
 export function calloutOf(
   state: EditorState,
   quote: SyntaxNode,
+  tree: Tree,
 ): { type: CalloutType; suffix: CalloutSuffix; from: number; markerTo: number } | null {
   const first = state.doc.lineAt(quote.from);
-  const mark = linePrefix(state, first.from).marks.find((m) => m.kind === "quote" && m.node.from === quote.from);
+  const mark = linePrefix(state, first.from, tree).marks.find((m) => m.kind === "quote" && m.node.from === quote.from);
   if (!mark || !mark.present) return null;
   const text = state.sliceDoc(mark.to, first.to);
   const parsed = parseCallout(text);
@@ -71,7 +78,7 @@ export function calloutOf(
 function calloutType(state: EditorState, quote: SyntaxNode, cache: StackCache): CalloutType | null {
   let t = cache.callout.get(quote.from);
   if (t === undefined) {
-    t = calloutOf(state, quote)?.type ?? null;
+    t = calloutOf(state, quote, cache.tree)?.type ?? null;
     cache.callout.set(quote.from, t);
   }
   return t;
@@ -106,8 +113,8 @@ function itemListBox(item: SyntaxNode, cache: StackCache): Len {
 const isTask = (item: SyntaxNode) => !!item.getChild("Task");
 
 /** Whether the text at `pos` is code inside the innermost container (or at top level). */
-function inFencedCode(state: EditorState, pos: number, inner: SyntaxNode | null): SyntaxNode | null {
-  for (let n: SyntaxNode | null = treeUpTo(state, pos).resolveInner(pos, 1); n; n = n.parent) {
+function inFencedCode(tree: Tree, pos: number, inner: SyntaxNode | null): SyntaxNode | null {
+  for (let n: SyntaxNode | null = tree.resolveInner(pos, 1); n; n = n.parent) {
     if (n.name === "FencedCode") return n;
     if (inner && n.from <= inner.from) return null;
     if (n.name === "Blockquote" || n.name === "ListItem") return null;
@@ -132,15 +139,15 @@ function layersOf(state: EditorState, marks: ContainerMark[], cache: StackCache,
 
 /** The container stack of `line`, or null when the line is in no container. */
 export function lineContainers(state: EditorState, line: Line, cache: StackCache): LineContainers | null {
-  const p = linePrefix(state, line.from);
+  const p = linePrefix(state, line.from, cache.tree);
   if (!p.marks.length) {
     // A blank line has no prefix of its own (`linePrefix` reads none), but a
     // blank line INSIDE a fenced code block still belongs to every container
     // the block is in — its fill must not jump back to column 0. It takes the
     // block's stack, read from the fence line.
-    const code = /\S/.test(line.text) ? inFencedCode(state, line.from, null) : blankInCode(state, line);
+    const code = /\S/.test(line.text) ? inFencedCode(cache.tree, line.from, null) : blankInCode(state, line, cache.tree);
     if (!code) return null;
-    const fence = linePrefix(state, code.from);
+    const fence = linePrefix(state, code.from, cache.tree);
     return {
       layers: [...layersOf(state, fence.marks, cache, false), { kind: "code" }],
       list: fence.marks.some((m) => m.kind === "list"),
@@ -163,7 +170,7 @@ export function lineContainers(state: EditorState, line: Line, cache: StackCache
   }
   const layers = layersOf(state, p.marks, cache, true);
   const inner = p.marks[p.marks.length - 1].node;
-  if (inFencedCode(state, p.end, inner)) layers.push({ kind: "code" });
+  if (inFencedCode(cache.tree, p.end, inner)) layers.push({ kind: "code" });
   return {
     layers,
     list: p.marks.some((m) => m.kind === "list"),
@@ -180,8 +187,8 @@ function push(out: Array<[number, number]>, from: number, to: number): void {
   else out.push([from, to]);
 }
 
-function blankInCode(state: EditorState, line: Line): SyntaxNode | null {
-  for (let n: SyntaxNode | null = treeUpTo(state, line.from).resolveInner(line.from, 1); n; n = n.parent) {
+function blankInCode(state: EditorState, line: Line, tree: Tree): SyntaxNode | null {
+  for (let n: SyntaxNode | null = tree.resolveInner(line.from, 1); n; n = n.parent) {
     if (n.name === "FencedCode") return state.doc.lineAt(n.from).number < line.number ? n : null;
   }
   return null;

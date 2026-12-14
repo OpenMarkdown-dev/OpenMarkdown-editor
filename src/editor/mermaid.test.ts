@@ -451,14 +451,14 @@ describe("the driver: typing in a revealed diagram renders nothing (spec: block-
 });
 
 describe("MermaidWidget's height estimate follows the width it is shown at (change: mermaid-large-diagrams, D5)", () => {
-  const w = (vb: string) => new MermaidWidget(mermaidMarkup(`<svg id="om-mermaid-0" viewBox="${vb}"><text>x</text></svg>`), 0);
+  const w = (vb: string) => new MermaidWidget(mermaidMarkup(`<svg id="om-mermaid-0" viewBox="${vb}"><text>x</text></svg>`));
   it("narrow: its own height; wide: scaled to the column; very wide: at the floor; tall: fitted", () => {
     expect(w("0 0 400 300").estimatedHeight).toBe(300);
     expect(w("0 0 800 400").estimatedHeight).toBe(328);
     expect(w("0 0 20000 400").estimatedHeight).toBe(300);
     // Tall (fixture (a)): fitted to the column, not enlarged by the floor.
     expect(w("0 0 6648 19664").estimatedHeight).toBe(Math.ceil((19664 * 656) / 6648));
-    expect(new MermaidWidget(mermaidMarkup('<svg id="om-mermaid-0"><text>x</text></svg>'), 0).estimatedHeight).toBe(-1);
+    expect(new MermaidWidget(mermaidMarkup('<svg id="om-mermaid-0"><text>x</text></svg>')).estimatedHeight).toBe(-1);
   });
 });
 

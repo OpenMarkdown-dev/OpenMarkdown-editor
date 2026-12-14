@@ -1,6 +1,7 @@
 import {
   Annotation,
   EditorState,
+  Facet,
   MapMode,
   StateEffect,
   StateField,
@@ -157,6 +158,17 @@ export const isolateHistoryOnSessionChange: Extension = EditorState.transactionF
 });
 
 /**
+ * The host's table policy for this editor state (`EditorStateOptions.tables`;
+ * change: table-widen-opt-out). `widenColumns` (default true): when an edited
+ * cell no longer fits an aligned table's column, leaving the table widens that
+ * column (N1). Off, the cell gets only the table's margins and no other line
+ * changes — for a host that shows the user's edit as a line diff. Any `false` turns it off.
+ */
+export const tableWidenColumns = Facet.define<boolean, boolean>({
+  combine: (values) => values.every(Boolean),
+});
+
+/**
  * The settle a session owes the table it is editing: padding-only changes for
  * the cells it wrote (`settleCellsChange`), in the current document. Empty when
  * nothing is owed — no session, nothing typed, a read-only state, or the table
@@ -180,7 +192,7 @@ export function pendingSettle(state: EditorState): TableChange[] {
   const cells = edit.touched
     .filter((pos) => pos >= range.from && pos <= range.to)
     .map((pos) => locateCell(p, pos));
-  return settleCellsChange(text, range.from, cells, edit.origin);
+  return settleCellsChange(text, range.from, cells, edit.origin, { widenColumns: state.facet(tableWidenColumns) });
 }
 
 /**

@@ -3,7 +3,7 @@
  *
  * Pure string functions — no CodeMirror imports — so vitest can assert the
  * shared vectors in `fixtures/section-write/` (the arbitration source this
- * implementation and the Rust mirror `src-tauri/src/section.rs` must both
+ * implementation and the Rust mirror `src-tauri/crates/openmd-section` must both
  * satisfy). The algorithm is deliberately identical on both sides: a
  * fence/frontmatter-aware ATX line scan, NOT the Lezer tree — Lezer also
  * yields headings inside blockquotes/lists and knows no YAML frontmatter,
@@ -47,7 +47,7 @@ export type WriteResult =
 export type ReadResult =
   | {
       ok: true;
-      content: string;
+      text: string;
       baseHash: string;
       range?: { fromLine: number; toLine: number };
       outline?: string[];
@@ -170,7 +170,7 @@ export function readSection(text: string, heading?: string): ReadResult {
       ok: true,
       // Every entry reads back its section; a heading with no text names nothing.
       outline: sections.flatMap((s) => (s.anchor === null ? [] : [s.anchor])),
-      content: text,
+      text,
       baseHash: fnv1a64(text),
     };
   }
@@ -183,7 +183,7 @@ export function readSection(text: string, heading?: string): ReadResult {
   const content = text.slice(sec.from, sec.to);
   return {
     ok: true,
-    content,
+    text: content,
     baseHash: fnv1a64(content),
     range: { fromLine: sec.fromLine, toLine: sec.toLine },
   };
@@ -239,7 +239,7 @@ export function planWrite(text: string, args: WriteArgs): WriteResult {
     const current = text.slice(hashRegion.from, hashRegion.to);
     const currentHash = fnv1a64(current);
     if (currentHash !== baseHash) {
-      return err("CONFLICT", { content: current, baseHash: currentHash });
+      return err("CONFLICT", { text: current, baseHash: currentHash });
     }
   }
 
@@ -277,4 +277,155 @@ export function planWrite(text: string, args: WriteArgs): WriteResult {
     }
   }
   return { ok: true, plan, newText, newBaseHash };
+}
+
+// ---- edit_note: content-anchored edits, applied atomically (change mcp-local-hub) ----
+//
+// One referee per file: whoever applies an edit (the live buffer, the disk
+// under a lock, the cloud's Durable Object) resolves it against the text AS IT
+// IS at that moment. AI edits are anchored by CONTENT — an exact old text, or a
+// heading — never by position, so a person typing elsewhere never invalidates
+// them. Only a semantic conflict (the anchor text gone or ambiguous, a missing
+// heading, a stale hash on a whole-section replace) goes back to the AI.
+
+/** One edit of `edit_note`, validated. */
+export type NoteEdit =
+  | { kind: "text"; oldText: string; newText: string }
+  | { kind: "insert"; heading?: string; at: "append" | "prepend"; content: string }
+  | { kind: "replace"; heading: string; content: string; baseHash: string };
+
+/** Most edits in one call. */
+export const MAX_EDITS = 50;
+
+export type EditsParse = { ok: true; edits: NoteEdit[] } | { ok: false; code: string; params: Record<string, string> };
+
+/**
+ * The `edits` argument → validated edits. Each item is exactly one of
+ * `{old_text, new_text}`, `{heading?, append | prepend}`, `{heading, replace,
+ * baseHash}`; anything else is INVALID_ARGS naming the item's index.
+ */
+export function parseEdits(raw: unknown): EditsParse {
+  if (!Array.isArray(raw) || raw.length === 0) return err("INVALID_ARGS", { detail: "edits must be a non-empty array" });
+  if (raw.length > MAX_EDITS) return err("INVALID_ARGS", { detail: `at most ${MAX_EDITS} edits in one call` });
+  const out: NoteEdit[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const bad = (detail: string) => err("INVALID_ARGS", { index: String(i), detail });
+    const e = raw[i] as Record<string, unknown> | null;
+    if (typeof e !== "object" || e === null || Array.isArray(e)) return bad("each edit is an object");
+    const ops = (["append", "prepend", "replace"] as const).filter((k) => e[k] !== undefined);
+    const heading = e.heading === undefined ? undefined : e.heading;
+    if (heading !== undefined && typeof heading !== "string") return bad("heading must be a string");
+    const h = typeof heading === "string" && heading.trim() !== "" ? heading : undefined;
+    if (e.old_text !== undefined) {
+      if (ops.length > 0 || h !== undefined || e.baseHash !== undefined) return bad("an old_text edit takes only old_text and new_text");
+      if (typeof e.old_text !== "string" || e.old_text === "") return bad("old_text must be a non-empty string");
+      if (typeof e.new_text !== "string") return bad("new_text must be a string (it may be empty)");
+      out.push({ kind: "text", oldText: normalizeEol(e.old_text), newText: normalizeEol(e.new_text) });
+      continue;
+    }
+    if (ops.length !== 1) return bad("each edit is exactly one of: old_text + new_text, append, prepend, replace");
+    const op = ops[0];
+    const content = e[op];
+    if (typeof content !== "string") return bad(`${op} must be a string`);
+    if (op === "replace") {
+      if (h === undefined) return bad("replace needs a heading (document-level replace is not allowed)");
+      if (typeof e.baseHash !== "string" || e.baseHash === "") return bad("replace requires baseHash from read_note");
+      out.push({ kind: "replace", heading: h, content, baseHash: e.baseHash });
+    } else {
+      if (e.baseHash !== undefined) return bad("append and prepend take no baseHash");
+      out.push({ kind: "insert", at: op, content, ...(h !== undefined ? { heading: h } : {}) });
+    }
+  }
+  return { ok: true, edits: out };
+}
+
+export interface EditsPlan {
+  ok: true;
+  /** The precise changes, ascending, in the ORIGINAL text's coordinates: one CM6 dispatch. */
+  changes: WritePlan[];
+  newText: string;
+  /** Fresh baseHash of every named section an edit touched, by anchor. */
+  hashes: Record<string, string>;
+}
+
+export type EditsResult = EditsPlan | { ok: false; code: string; params: Record<string, string> };
+
+/** The deepest named section holding offset `at`. */
+function sectionAt(sections: Section[], at: number): Section | undefined {
+  let best: Section | undefined;
+  for (const s of sections) if (s.anchor !== null && s.from <= at && at < Math.max(s.to, s.from + 1) && (!best || s.from >= best.from)) best = s;
+  return best;
+}
+
+/** Do two changes claim the same text? An insertion is a point; a point inside or at the start of a replaced range, or two points at one place, is an overlap. */
+function overlaps(a: WritePlan, b: WritePlan): boolean {
+  const pa = a.from === a.to;
+  const pb = b.from === b.to;
+  if (pa && pb) return a.from === b.from;
+  if (pa) return b.from <= a.from && a.from < b.to;
+  if (pb) return a.from <= b.from && b.from < a.to;
+  return a.from < b.to && b.from < a.to;
+}
+
+/**
+ * Plan `edits` against `text`, all or nothing: every edit resolves against the
+ * same current text; any failure, or two edits claiming the same text, plans
+ * nothing (spec: section-write / edit_note).
+ */
+export function planEdits(text: string, edits: NoteEdit[]): EditsResult {
+  const changes: (WritePlan & { index: number; heading?: string })[] = [];
+  for (let i = 0; i < edits.length; i++) {
+    const e = edits[i];
+    const index = String(i);
+    if (e.kind === "text") {
+      const first = text.indexOf(e.oldText);
+      if (first < 0) return err("NOT_FOUND", { index, detail: "old_text does not occur in the note (copy it from read_note)" });
+      let count = 0;
+      for (let at = first; at >= 0; at = text.indexOf(e.oldText, at + 1)) count++;
+      if (count > 1) return err("AMBIGUOUS_TEXT", { index, count: String(count), detail: `old_text occurs ${count} times; include more of the surrounding text` });
+      changes.push({ from: first, to: first + e.oldText.length, insert: e.newText, index: i });
+    } else {
+      const r = planWrite(text, {
+        heading: e.heading,
+        operation: e.kind === "replace" ? "replace" : e.at,
+        content: e.content,
+        baseHash: e.kind === "replace" ? e.baseHash : undefined,
+      });
+      if (!r.ok) return err(r.code, { ...r.params, index });
+      changes.push({ ...r.plan, index: i, ...(e.heading !== undefined ? { heading: e.heading } : {}) });
+    }
+  }
+  const sorted = [...changes].sort((a, b) => a.from - b.from || a.to - b.to || a.index - b.index);
+  for (let i = 0; i < sorted.length; i++)
+    for (let j = i + 1; j < sorted.length && sorted[j].from <= sorted[i].to; j++)
+      if (overlaps(sorted[i], sorted[j]))
+        return err("OVERLAPPING_EDITS", { index: String(Math.max(sorted[i].index, sorted[j].index)), other: String(Math.min(sorted[i].index, sorted[j].index)), detail: "two edits claim the same text; nothing was applied" });
+
+  let newText = "";
+  let at = 0;
+  let delta = 0;
+  const touched = new Map<string, number | null>(); // anchor → a position in the new text, or null = resolve by heading
+  for (const c of sorted) {
+    newText += text.slice(at, c.from) + c.insert;
+    at = c.to;
+    if (c.heading !== undefined) touched.set(c.heading, null);
+    else touched.set(`\u0000${c.index}`, c.from + delta);
+    delta += c.insert.length - (c.to - c.from);
+  }
+  newText += text.slice(at);
+
+  const sections = parseSections(newText);
+  const hashes: Record<string, string> = {};
+  const found: [string, string][] = [];
+  for (const [key, pos] of touched) {
+    if (pos === null) {
+      const hit = resolveAnchor(sections, key);
+      if (hit.kind === "hit" && hit.section.anchor !== null) found.push([hit.section.anchor, fnv1a64(newText.slice(hit.section.from, hit.section.to))]);
+    } else {
+      const s = sectionAt(sections, pos);
+      if (s?.anchor) found.push([s.anchor, fnv1a64(newText.slice(s.from, s.to))]);
+    }
+  }
+  for (const [k, v] of found) hashes[k] = v;
+  return { ok: true, changes: sorted.map(({ from, to, insert }) => ({ from, to, insert })), newText, hashes };
 }

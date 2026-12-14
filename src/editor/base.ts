@@ -18,7 +18,6 @@ import { blockArrowKeymap } from "./blocks/arrows";
 import { codeFolding, foldKeymap, type LanguageDescription } from "@codemirror/language";
 import { editorTheme, markdownHighlighting, sourceHighlighting } from "./theme";
 import { heightExtension, rootClass, schemeAttribute } from "./tokens";
-import { contentZoomMeasure } from "./contentZoom";
 import { imageLoadMeasure } from "./imageElement";
 import { imageResize } from "./imageResize";
 import { spellChecking } from "./spellcheck";
@@ -27,15 +26,17 @@ import { mathLoader, mathReadyEffect, type MathLoader } from "./math";
 import { asyncRenderDone } from "./blocks/render";
 import { livePreview, livePreviewConfig } from "./livePreview";
 import { structureKeymap } from "./structure";
-import { tableInlineEdit } from "./tableInlineEdit";
+import { tableInlineEdit, tableWidenColumns } from "./tableInlineEdit";
 import { propertiesState } from "./blocks/properties";
 import { closeFindPanel, createFindPanel, openFindPanel } from "./findPanel";
 import { outlineTracker } from "./outlineTracker";
+import { documentIndex } from "./docIndex";
 import { foldPlaceholderDOM, headingFoldService, headingFoldToggle } from "./headingFold";
-import { settleTreeOnKey } from "./syntax";
+import { settleTreeOnKey, viewportParse } from "./syntax";
 import { listFoldService, listFoldToggle } from "./listFold";
 import { revealFlash } from "./revealFlash";
 import { imagePaste } from "./imagePaste";
+import { sourceLineNumbers } from "./lineNumbers";
 import { findClosesParts, landingScroll, leaveBlockEdits, revealText, scrollLanding, strandedCaret, undoLanding } from "./caret";
 import { separatorKeepsBlocks } from "./separatorKeep";
 import { changedRange } from "./docDiff";
@@ -132,6 +133,17 @@ export interface EditorStateOptions {
   // imports none of it. They ride outside the mode compartment, after the core's
   // own decorations, so one instance serves all three modes.
   extensions?: Extension | readonly Extension[];
+  /**
+   * How editing a table cell may write the table's source. `widenColumns`:
+   * in a table whose pipes line up, when you leave a cell whose new text no
+   * longer fits its column, that column is widened in every row so the pipes
+   * still line up (default `true`). With `false` no column is widened: the
+   * edited cell gets just the table's own margin each side and no other line
+   * changes — for a host that shows the user's edit as a line diff. Either
+   * way, untouched cells, compact tables and the table commands (insert row,
+   * Format table…) are unchanged.
+   */
+  tables?: { widenColumns?: boolean };
   /**
    * How tall the editor is. `"fill"`: the parent's height — give the parent
    * one; the editor scrolls inside it. `"auto"`: the content's height — the
@@ -339,7 +351,10 @@ function modeExtensions(mode: EditorMode, editable: boolean, wiring: PreviewWiri
     case "source":
       // No livePreview; sourceHighlighting colors semantics at a uniform type
       // size — vim-style "plaintext + color" (spec: 源码模式统一字号带配色).
-      return [sourceHighlighting, locked ? readOnlyExtensions : []];
+      // Line numbers are source mode's alone (spec: 源码模式显示行号): they
+      // ride this compartment, so a mode switch adds / drops the gutter
+      // without rebuilding the document.
+      return [sourceHighlighting, sourceLineNumbers, locked ? readOnlyExtensions : []];
     case "reading":
     case "live": {
       const reading = mode === "reading" || locked;
@@ -573,6 +588,10 @@ export function buildEditorState(options: EditorStateOptions, builtIn: BuiltInRe
     // Ahead of `headerIndent`, which reads the possibly partial language field.
     headingFoldService,
     headingFoldToggle,
+    // The document index (change: editor-scale): headings, reference labels,
+    // math and diagram presence, and the region each parse changed — kept over
+    // what an edit touched, for every consumer above and below. Mode-independent.
+    documentIndex,
     // List items fold their whole subtree, range from the list tree (change:
     // list-fold); same fold state and toggle as headings.
     listFoldService,
@@ -580,8 +599,6 @@ export function buildEditorState(options: EditorStateOptions, builtIn: BuiltInRe
     // markdownHighlighting rides in the compartment: live/reading style
     // headings etc., source stays uniform plaintext.
     editorTheme,
-    // Content zoom: the theme scales the font; this re-measures on change.
-    contentZoomMeasure,
     // An image that loads (or fails) changes the layout behind CM's back:
     // re-measure, once per editor (change: table-cell-images, D4).
     imageLoadMeasure,
@@ -594,6 +611,8 @@ export function buildEditorState(options: EditorStateOptions, builtIn: BuiltInRe
     // render with the host's `renderDiagram`, else the entry's built-in
     // Mermaid, else stay code blocks (`diagramDrawerOf`).
     diagramRendering.of(options.diagrams ?? true),
+    // The host's table policy (change: table-widen-opt-out): N1 may widen a column, or not.
+    tableWidenColumns.of(options.tables?.widenColumns ?? true),
     builtIn.diagram ? mermaidLoader.of(builtIn.diagram) : [],
     // Formulas: the host's `renderMath`, else the entry's built-in Temml, else source.
     builtIn.math ? mathLoader.of(builtIn.math) : [],
@@ -646,6 +665,7 @@ export function buildEditorState(options: EditorStateOptions, builtIn: BuiltInRe
     // Before any key binding runs, the tree is complete through the caret's
     // block (change: syntax-access) — the one key choke point.
     settleTreeOnKey,
+    viewportParse,
     structureKeymap,
     // ↑ / ↓ into and out of blocks instead of jumping over them (spec:
     // block-editing / 方向键进出块). Only the crossing step is taken.

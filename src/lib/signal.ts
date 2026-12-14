@@ -1,7 +1,7 @@
 /**
  * The app's one local pub/sub (change: feedback, design D8). Every "tell me
  * when X happens" inside the frontend — the effective theme, the left peek, the
- * math converter being ready, the content zoom, the shared clock, the
+ * math converter being ready, the window zoom, the shared clock, the
  * notification list — is one of these, instead of a hand-rolled
  * `new Set<() => void>()` per module that each re-decides whether a subscriber
  * may unsubscribe itself mid-emit. `check-app-surface.mjs` (`hand-rolled-signal`)

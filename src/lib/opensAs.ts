@@ -10,10 +10,15 @@
  */
 import table from "./opens_as.json";
 
-/** `document`: a markdown tab. `image`: read-only, in the viewer panel. */
-export type OpensAs = "document" | "image";
+/**
+ * `document`: a markdown tab. `image`: read-only, in the viewer panel.
+ * `external`: handed to the system's default app (a PDF), through the
+ * external-open funnel only (change external-file-kind) — never a tab.
+ */
+export type OpensAs = "document" | "image" | "external";
 
 const IMAGE: ReadonlySet<string> = new Set(table.image.map((e) => e.toLowerCase()));
+const EXTERNAL: ReadonlySet<string> = new Set(table.external.map((e) => e.toLowerCase()));
 const DOCUMENT: ReadonlySet<string> = new Set(table.document.map((e) => e.toLowerCase()));
 
 /** The extension after the last dot of the last segment, lower-case; none → "". */
@@ -25,17 +30,41 @@ function extensionOf(path: string): string {
 
 /** What `path` opens as — by its extension, case-insensitively, no disk access. */
 export function opensAs(path: string): OpensAs {
-  return IMAGE.has(extensionOf(path)) ? "image" : "document";
+  const ext = extensionOf(path);
+  return IMAGE.has(ext) ? "image" : EXTERNAL.has(ext) ? "external" : "document";
 }
 
 
 /**
  * Is `path` a file the home file model lists (spec: home-file-model / 可见性
- * 只有一条规则)? What can be opened is listed: a listed document type or an
- * image. Rust's twin is `openmd_proto::listed` (the model itself); the browser
+ * 只有一条规则)? What can be opened is listed: a listed document type, an
+ * image, or a file that opens in its own app. Rust's twin is `openmd_proto::listed` (the model itself); the browser
  * harness's simulated model asks this one.
  */
 export function listedFile(path: string): boolean {
   const ext = extensionOf(path);
-  return DOCUMENT.has(ext) || IMAGE.has(ext);
+  return DOCUMENT.has(ext) || IMAGE.has(ext) || EXTERNAL.has(ext);
+}
+
+/**
+ * What KIND of file `path` is, for its icon (spec: home-file-model / 文件按种类
+ * 显示图标; change file-tree-toolbar-and-icons). Read from the same one table:
+ * an image is what opens as one; `markdown` is the Markdown part of the
+ * document column; `external` is what opens in its own app; `code` is the
+ * table's code column; anything else — plain
+ * text, no extension, an unknown one — is `other`. It decides a glyph only:
+ * what is listed and what a path opens as stay with the two functions above.
+ */
+export type FileKind = "markdown" | "code" | "image" | "external" | "other";
+
+const MARKDOWN: ReadonlySet<string> = new Set(table.markdown.map((e) => e.toLowerCase()));
+const CODE: ReadonlySet<string> = new Set(table.code.map((e) => e.toLowerCase()));
+
+export function fileKind(path: string): FileKind {
+  const ext = extensionOf(path);
+  if (IMAGE.has(ext)) return "image";
+  if (EXTERNAL.has(ext)) return "external";
+  if (MARKDOWN.has(ext)) return "markdown";
+  if (CODE.has(ext)) return "code";
+  return "other";
 }

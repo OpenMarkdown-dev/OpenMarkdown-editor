@@ -14,8 +14,18 @@
 //
 // Order is deterministic and the same on every OS: sorted by the POSIX form of
 // the path below `dir`.
+//
+// Two listers, by what a gate checks:
+// - `listFiles` walks the file system: for gates over BUILD OUTPUT (`dist/`,
+//   a built `site/docs/`, a tarball), which is gitignored by design.
+// - `listSourceFiles` asks git (tracked + new untracked, minus .gitignore): for
+//   gates over the repo's SOURCES. A file-system walk there also reads whatever
+//   stale local build output sits in an ignored folder, so the gate fails on
+//   one checkout and passes on another (check-mcp-names: 14 hits, all in an
+//   old local `site/docs/` build).
 
-import { readdirSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 /** `pattern` as a predicate over an entry's base name; no pattern → `fallback`. */
@@ -70,4 +80,35 @@ export function listDirs(dir) {
     .filter((e) => isDir(dir, e))
     .map((e) => path.join(dir, e.name))
     .sort(byRepoPath(dir));
+}
+
+/**
+ * The repo's source files under `dir` (or `dir` itself when it is a file):
+ * tracked files plus new untracked ones, never what `.gitignore` leaves out,
+ * nor a tracked file deleted from the working tree. Same contract as
+ * `listFiles`: absolute paths, sorted by repo path; `include` tests a file's
+ * base name, `exclude` drops files and prunes directories by base name,
+ * `recursive: false` keeps `dir`'s own files only. Needs `dir` inside a git
+ * work tree.
+ */
+export function listSourceFiles(dir, { include, exclude, recursive = true } = {}) {
+  if (!existsSync(dir)) return [];
+  const isFile = statSync(dir).isFile();
+  const cwd = isFile ? path.dirname(dir) : dir;
+  const want = matcher(include, true);
+  const skip = matcher(exclude, false);
+  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", isFile ? path.basename(dir) : "."], {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const out = [];
+  for (const rel of new Set(listed.split("\0").filter(Boolean))) {
+    const parts = rel.split("/");
+    if (!recursive && parts.length > 1) continue;
+    if (parts.some(skip) || !want(parts[parts.length - 1])) continue;
+    const abs = path.join(cwd, ...parts);
+    if (existsSync(abs)) out.push(abs);
+  }
+  return out.sort(byRepoPath(cwd));
 }

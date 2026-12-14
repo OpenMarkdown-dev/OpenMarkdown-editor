@@ -28,11 +28,11 @@ import { glyphMarkup, setMarkup, type SafeMarkup } from "./markup";
  * Gate: `scripts/check-app-surface.mjs` (editor-control-*), owner: this file.
  *
  * Glyphs come in two kinds (design D4):
- *   - inside a CONTROL → the control's icon tier, in px, never zoomed: a
- *     control is chrome (spec: workspace-shell / UI 缩放 — chrome never scales);
+ *   - inside a CONTROL → the control's icon tier, as SVG width / height;
  *   - a CONTENT MARK in the document (a callout's header icon, a link chip's
- *     glyph) → an icon tier passed through the content zoom, so it scales with
- *     the text like every other rendered widget.
+ *     glyph) → an icon tier sized by a class.
+ * Both are CSS px; the host's whole-window zoom scales them with the text
+ * (spec: workspace-shell / UI 缩放), so neither multiplies by a zoom.
  */
 
 /** The marker class every factory control carries (the gate keys on it). */
@@ -68,7 +68,7 @@ export type EditorGlyph = keyof typeof EDITOR_GLYPHS;
 /**
  * A glyph as an `<svg>` string, in the icon set's 24-unit box with the one
  * `ICON_STROKE`. `size` is a control's pixel tier (SVG `width` / `height`
- * attributes) or a content mark's tier (a class whose size is zoomed, see
+ * attributes) or a content mark's tier (a class that sizes it, see
  * `contentMarkSvg`). Never a `style` attribute: a strict CSP blocks those (spec:
  * editor-host / 内核样式只经注入样式表; gate: `noInlineStyle.gate.test.ts`) — the
  * block display and the no-shrink come from `.ome-glyph` (`./primitives.ts`).

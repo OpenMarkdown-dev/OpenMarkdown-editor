@@ -47,7 +47,6 @@ const INTERNAL: Record<string, string> = {
   "--cc": "a callout's colour, set per type on its line from an --ome-callout-* token",
   "--om-pdf-margin": "the PDF page's side margin, set on the exported page by its paginate script (render/paginate.ts), not the editor",
   "--om-pdf-band": "the PDF page's printable height, set like --om-pdf-margin (render/paginate.ts)",
-  CONTENT_ZOOM_VAR: "the host's content zoom (--om-content-zoom), read with a fallback of 1: no host, no zoom",
 };
 
 /** Files outside this gate's T1, each with its reason. */
@@ -150,7 +149,7 @@ describe("editor style gate", () => {
     expect(probe("editor/x.ts", "const a = `var(--om-whatever-${i})`;")).toHaveLength(1);
     expect(probe("editor/x.ts", "const a = `var(${OTHER_VAR}, 1)`;")).toHaveLength(1);
     expect(probe("editor/x.ts", `const a = { color: "var(--ome-accent)", b: "var(--om-inset, 0px)" };`)).toEqual([]);
-    expect(probe("editor/x.ts", "const a = `var(--ome-callout-${t})`; const z = `var(${CONTENT_ZOOM_VAR}, 1)`;")).toEqual([]);
+    expect(probe("editor/x.ts", "const a = `var(--ome-callout-${t})`;")).toEqual([]);
     expect(productFiles().some((f) => f.path.startsWith("editor/agent/"))).toBe(false);
   });
 

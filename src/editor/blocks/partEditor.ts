@@ -8,6 +8,7 @@ import { markdownHighlighting } from "../theme";
 import { nestedEditorBase, nestedPreview } from "./nested";
 import { ownEnvironment } from "../environment";
 import { scrollBoxIntoView } from "../caret";
+import { imeOwnsKey } from "@/lib/ime";
 
 /**
  * The editor a B block puts in place of ONE editable part — a table cell, a
@@ -89,8 +90,10 @@ export function buildPartEditor(
               return false; // CodeMirror's own mouse selection goes ahead
             },
             keydown: (e) => {
-              // Mid-composition the IME owns every key, arrows included.
-              if (e.isComposing || e.keyCode === 229) return false;
+              // Mid-composition the IME owns every key, arrows included — the
+              // app's one rule (src/lib/ime.ts); the block hooks below (table
+              // cells, properties) are reached only from here.
+              if (imeOwnsKey(e)) return false;
               return hooks.onKey(e, view);
             },
             compositionend: () => {

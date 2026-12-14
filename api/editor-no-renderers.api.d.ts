@@ -473,6 +473,19 @@ interface EditorStateOptions {
      */
     extensions?: Extension | readonly Extension[];
     /**
+     * How editing a table cell may write the table's source. `widenColumns`:
+     * in a table whose pipes line up, when you leave a cell whose new text no
+     * longer fits its column, that column is widened in every row so the pipes
+     * still line up (default `true`). With `false` no column is widened: the
+     * edited cell gets just the table's own margin each side and no other line
+     * changes — for a host that shows the user's edit as a line diff. Either
+     * way, untouched cells, compact tables and the table commands (insert row,
+     * Format table…) are unchanged.
+     */
+    tables?: {
+        widenColumns?: boolean;
+    };
+    /**
      * How tall the editor is. `"fill"`: the parent's height — give the parent
      * one; the editor scrolls inside it. `"auto"`: the content's height — the
      * editor grows as lines are added and the page scrolls, as a form field

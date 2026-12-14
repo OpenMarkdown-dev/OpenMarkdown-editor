@@ -148,10 +148,12 @@ export function carriedAt(list: readonly Carried[], from: number): Size | null {
  * the replaced range is atomic, so CM's default click cannot place the caret
  * (mirrors TableWidget). Pair with an `ignoreEvent` that claims "mousedown".
  * `except`: a region whose own clicks are not a reveal (a placeholder's content).
+ * The block's start is the view's position of `wrap`, read at the click: the
+ * widget holds no position of its own (change: editor-scale).
  */
-export function clickRevealsSource(wrap: HTMLElement, view: EditorView, from: number, except?: HTMLElement): HTMLElement {
+export function clickRevealsSource(wrap: HTMLElement, view: EditorView, except?: HTMLElement): HTMLElement {
   const reveal = () => {
-    view.dispatch({ selection: { anchor: from } });
+    view.dispatch({ selection: { anchor: view.posAtDOM(wrap) } });
     view.focus();
   };
   let press: { x: number; y: number; scrollLeft: number } | null = null;
@@ -262,9 +264,9 @@ export function clearPending(el: HTMLElement): void {
  * block) or inline (a formula in a line, `source` giving its width).
  */
 export class PendingWidget extends WidgetType {
+  /** No position, like the rendered blocks: the view says where it is when clicked. */
   constructor(
     readonly flow: "block" | "inline",
-    readonly from: number,
     readonly reserved: Reserved,
     readonly content?: PendingContent,
     readonly source?: string,
@@ -275,7 +277,6 @@ export class PendingWidget extends WidgetType {
   eq(other: PendingWidget): boolean {
     return (
       other.flow === this.flow &&
-      other.from === this.from &&
       other.source === this.source &&
       other.content?.key === this.content?.key &&
       sameReserved(other.reserved, this.reserved)
@@ -294,7 +295,7 @@ export class PendingWidget extends WidgetType {
       el.removeAttribute("aria-label");
       el.appendChild(this.content.build(view));
     }
-    return clickRevealsSource(el, view, this.from);
+    return clickRevealsSource(el, view);
   }
 
   ignoreEvent(event: Event): boolean {

@@ -92,6 +92,18 @@ describe("resolveLinkTarget", () => {
     });
   });
 
+  it("reads a Notion page link (%-encoded name with spaces) and a pointy-bracket one as the file they name", () => {
+    const file = "/Users/x/notes/笔记 A 带图片 426faba7d58280e2b993fe581af10ffd.md";
+    expect(
+      resolveLinkTarget("%E7%AC%94%E8%AE%B0%20A%20%E5%B8%A6%E5%9B%BE%E7%89%87%20426faba7d58280e2b993fe581af10ffd.md", dir),
+    ).toEqual({ kind: "local", absPath: file, heading: null });
+    expect(resolveLinkTarget("<笔记 A 带图片 426faba7d58280e2b993fe581af10ffd.md>", dir)).toEqual({
+      kind: "local",
+      absPath: file,
+      heading: null,
+    });
+  });
+
   it("treats blank / whitespace href as unresolvable", () => {
     expect(resolveLinkTarget("   ", dir)).toEqual({ kind: "unresolvable" });
     expect(resolveLinkTarget("", dir)).toEqual({ kind: "unresolvable" });

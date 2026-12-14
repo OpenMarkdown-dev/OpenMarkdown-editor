@@ -14,6 +14,7 @@ import {
 import { editorString } from "./strings";
 import { matchTotal, matchOrdinal } from "./findCount";
 import { perfProbeEnabled, logFindCount } from "@/lib/perfProbe";
+import { imeOwnsKey } from "@/lib/ime";
 import { editorFieldClasses, editorIconButton, editorTextButton, type EditorGlyph } from "./controls";
 
 /**
@@ -225,7 +226,9 @@ export function createFindPanel(view: EditorView): Panel {
   }
 
   dom.addEventListener("keydown", (event) => {
-    if (event.isComposing) return;
+    // The IME's keys are its own — including WebKit's confirming Enter that
+    // arrives after compositionend with isComposing false (src/lib/ime.ts).
+    if (imeOwnsKey(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       closePanel();

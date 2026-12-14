@@ -42,3 +42,26 @@ export const CONTROL_SIZE = {
 } as const;
 
 export type ControlSize = keyof typeof CONTROL_SIZE;
+
+/**
+ * A SEGMENTED CONTROL's metrics (spec: app-chrome / 一组互斥选项是一个分段控件;
+ * change editor-margin-and-mode-switch, founder 2026-12-07): the one
+ * definition, read by `IconChoice` and the row budget.
+ *
+ * Like a macOS toolbar segmented control, the TRACK is as tall as the row's
+ * buttons and each segment sits inside it, `SEGMENT_PAD_PX` in from the
+ * track's edge — so the segment's BOX is off the ruler (row − 2 × pad: 28px
+ * in a 32px row), while its GLYPH stays the row's icon tier, the same size as
+ * the neighbouring buttons' (16px in the header). Box and glyph are decoupled
+ * here and nowhere else; ui.test.ts holds glyph == row tier and box + 2 × pad
+ * == row height.
+ */
+export const SEGMENT_PAD_PX = 2;
+export function segmentMetrics(row: ControlSize): { box: number; icon: (typeof CONTROL_SIZE)[ControlSize]["icon"]; track: number } {
+  const track = CONTROL_SIZE[row].px;
+  return { box: track - 2 * SEGMENT_PAD_PX, icon: CONTROL_SIZE[row].icon, track };
+}
+/** The whole control's width (px): `count` segments plus the track's padding — for row budgets. */
+export function segmentedWidth(count: number, row: ControlSize): number {
+  return count * segmentMetrics(row).box + 2 * SEGMENT_PAD_PX;
+}

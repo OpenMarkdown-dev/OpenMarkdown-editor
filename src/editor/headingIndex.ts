@@ -1,7 +1,7 @@
 /**
  * The ONE heading model (spec: section-write / 一个标题模型; change:
  * heading-model). Pure string functions — no CodeMirror — because the Rust
- * disk path (`src-tauri/src/section.rs`) implements the same rules and both
+ * disk path (`src-tauri/crates/openmd-section`) implements the same rules and both
  * are held to `fixtures/section-write/vectors.json`.
  *
  * It defines, once:
@@ -24,7 +24,7 @@
  * The outline panel, the palette, reveal, link navigation, heading folds,
  * get_context, the sidebar's context chip, the edit signpost and
  * read/write_section all project from here. The gate
- * `headingIndexGate.test.ts` fails heading or frontmatter detection anywhere
+ * `src/editor/headingIndexGate.test.ts` fails heading or frontmatter detection anywhere
  * else.
  */
 
@@ -144,6 +144,117 @@ function headingText(lineText: string): string {
     .trim();
 }
 
+// ------------------------------------------------------- the scan, by line
+//
+// The model is a scan over lines, and only three kinds of line ever matter to
+// it: an ATX heading line, a code-fence line, and a `---` line (frontmatter's
+// fence). Every other line leaves the scan as it was. So the scan is written
+// as those three pieces — what one line is (`lineToken`), one step of the
+// fence state over it (`scanStep`), and how the heading lines become sections,
+// paths and anchors (`headingsOf`) — and `headingIndex` below is just their
+// composition over a string. The editor keeps the same tokens per line and
+// re-runs only the steps an edit can change (change: editor-scale;
+// `src/editor/docIndex.ts`); both are this one definition.
+
+/** What one line is to the heading model, or null for a line that never matters. */
+export type LineToken =
+  | { kind: "atx"; level: number; text: string }
+  /** `open`: it opens a fence; `close`: it can close one (no info string). */
+  | { kind: "fence"; ch: string; len: number; open: boolean; close: boolean }
+  /** A `---` line: what closes the frontmatter. */
+  | { kind: "dashes" };
+
+/** The open fence the scan is inside, or null. */
+export type FenceState = { ch: string; len: number } | null;
+
+/** What `text` (one line, no newline) is to the heading model. */
+export function lineToken(text: string): LineToken | null {
+  if (isFenceLine(text)) return { kind: "dashes" };
+  const open = FENCE_OPEN.exec(text);
+  if (open) {
+    // A backtick fence's info string may not contain backticks (CommonMark).
+    const opens = !(open[1][0] === "`" && open[2].includes("`"));
+    const close = FENCE_CLOSE.exec(text);
+    if (!opens && !close) return null;
+    return { kind: "fence", ch: open[1][0], len: open[1].length, open: opens, close: !!close };
+  }
+  const atx = ATX.exec(text);
+  return atx ? { kind: "atx", level: atx[1].length, text: headingText(text) } : null;
+}
+
+/** One step of the scan over a line that has a token: the fence state after it, and whether it is a heading. */
+export function scanStep(fence: FenceState, token: LineToken): { fence: FenceState; heading: boolean } {
+  if (fence) {
+    const closes = token.kind === "fence" && token.close && token.ch === fence.ch && token.len >= fence.len;
+    return { fence: closes ? null : fence, heading: false };
+  }
+  if (token.kind === "fence" && token.open) return { fence: { ch: token.ch, len: token.len }, heading: false };
+  return { fence: null, heading: token.kind === "atx" };
+}
+
+/**
+ * The frontmatter from the lines that decide it: the first two lines' text
+ * (line 2 null when there is none) and the first `---` line from line 2 on
+ * (its 1-based line, start offset and length), in a text of `length`. The
+ * same answer as `frontmatterRange` on the whole text.
+ */
+export function frontmatterOf(
+  line1: string,
+  line2: string | null,
+  close: { line: number; start: number; textLen: number } | null,
+  length: number,
+): FrontmatterRange | null {
+  if (line2 === null || !isFenceLine(line1) || !opensYaml(line2) || !close) return null;
+  const end = close.start + close.textLen;
+  return { from: 0, to: end, bodyFrom: Math.min(end + 1, length), closeLine: close.line };
+}
+
+/** One heading line, as the scan found it. */
+export interface HeadingLine {
+  level: number;
+  text: string;
+  /** 1-based line. */
+  line: number;
+  /** Offset of the line start. */
+  start: number;
+  /** Offset right after the line's newline (clamped to the text). */
+  bodyFrom: number;
+}
+
+/**
+ * The heading lines of a text of `length` and `lineCount` lines (as
+ * `splitLines` counts them) as sections, paths and anchors — in one pass: a
+ * section ends at the next heading of the same or a higher level, which is
+ * exactly when the stack of open sections pops it.
+ */
+export function headingsOf(heads: readonly HeadingLine[], length: number, lineCount: number): Heading[] {
+  const index: Heading[] = [];
+  const open: { level: number; text: string; at: number }[] = [];
+  for (const head of heads) {
+    while (open.length > 0 && open[open.length - 1].level >= head.level) {
+      const done = index[open.pop()!.at];
+      done.to = head.start;
+      done.toLine = head.line - 1;
+    }
+    const segments = [...open.map((o) => o.text), head.text];
+    open.push({ level: head.level, text: head.text, at: index.length });
+    index.push({
+      text: head.text,
+      level: head.level,
+      path: segments.join(SEP),
+      segments,
+      anchor: null,
+      fromLine: head.line,
+      toLine: lineCount,
+      from: head.start,
+      bodyFrom: head.bodyFrom,
+      to: length,
+    });
+  }
+  for (const h of index) h.anchor = anchorOf(index, h);
+  return index;
+}
+
 let memo: { text: string; index: Heading[] } | null = null;
 
 /** Every heading of `text`, in document order, with its section, path and anchor. */
@@ -152,60 +263,25 @@ export function headingIndex(text: string): Heading[] {
   const lines = splitLines(text);
   const fm = frontmatterRange(text);
   const skip = fm ? fm.closeLine : 0;
-
-  interface Head {
-    level: number;
-    text: string;
-    line: number;
-    start: number;
-    bodyFrom: number;
-  }
-  const heads: Head[] = [];
-  let fence: { ch: string; len: number } | null = null;
+  const heads: HeadingLine[] = [];
+  let fence: FenceState = null;
   for (let i = skip; i < lines.length; i++) {
     const line = lines[i];
-    if (fence) {
-      const close = FENCE_CLOSE.exec(line.text);
-      if (close && close[1][0] === fence.ch && close[1].length >= fence.len) fence = null;
-      continue;
-    }
-    const open = FENCE_OPEN.exec(line.text);
-    // A backtick fence's info string may not contain backticks (CommonMark).
-    if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
-      fence = { ch: open[1][0], len: open[1].length };
-      continue;
-    }
-    const atx = ATX.exec(line.text);
-    if (atx) {
+    const token = lineToken(line.text);
+    if (!token) continue;
+    const step = scanStep(fence, token);
+    fence = step.fence;
+    if (step.heading && token.kind === "atx") {
       heads.push({
-        level: atx[1].length,
-        text: headingText(line.text),
+        level: token.level,
+        text: token.text,
         line: i + 1,
         start: line.start,
         bodyFrom: Math.min(line.start + line.text.length + 1, text.length),
       });
     }
   }
-
-  const index: Heading[] = [];
-  const stack: Head[] = [];
-  heads.forEach((head, i) => {
-    while (stack.length > 0 && stack[stack.length - 1].level >= head.level) stack.pop();
-    stack.push(head);
-    let to = text.length;
-    let toLine = lines.length;
-    for (let j = i + 1; j < heads.length; j++) {
-      if (heads[j].level <= head.level) {
-        to = heads[j].start;
-        toLine = heads[j].line - 1;
-        break;
-      }
-    }
-    const segments = stack.map((s) => s.text);
-    const path = segments.join(SEP);
-    index.push({ text: head.text, level: head.level, path, segments, anchor: null, fromLine: head.line, toLine, from: head.start, bodyFrom: head.bodyFrom, to });
-  });
-  for (const h of index) h.anchor = anchorOf(index, h);
+  const index = headingsOf(heads, text.length, lines.length);
   memo = { text, index };
   return index;
 }

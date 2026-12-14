@@ -257,7 +257,7 @@ describe("R2c · a caret stranded inside a B block re-enters it (strandedIn)", (
   const DOC = `${TABLE}\n[Docs](x)\n\n## Next\n`;
   const blank = TABLE.length; // the blank line right under the table
 
-  it("typing on the line right under a table (which GFM makes a row) leaves the caret in that row's cell", () => {
+  it("an edit that makes the line under a table a row (this state has no input shaping, like an agent edit) leaves the caret in that row's cell", () => {
     const before = live(DOC, blank);
     expect(strandedIn(before)).toBeNull();
     const after = withCompleteTree(before.update({ changes: { from: blank, insert: "N" }, selection: { anchor: blank + 1 }, userEvent: "input.type" }).state);
@@ -278,8 +278,34 @@ describe("R2c · a caret stranded inside a B block re-enters it (strandedIn)", (
     expect(hit?.pos).toBe(TABLE.length - 1);
   });
 
-  it("is null at the table's start, on the line after it, with a cell open, and in source mode", () => {
-    expect(strandedIn(live(DOC, 0))).toBeNull();
+  it("a caret on the table's START edge is stranded too (the view has no place before the widget: keys typed there land after it)", () => {
+    // Reached by → at the end of the line above, ⌘↑ to a table on line 1, or a
+    // table that starts the document. Measured in Chrome before this rule: the
+    // caret was drawn as a table-high bar and `xyz` landed under the table, one
+    // character per line.
+    const above = `para\n\n${TABLE}`;
+    const from = above.indexOf("|");
+    for (const [doc, pos] of [[DOC, 0], [above, from]] as const) {
+      const hit = strandedIn(live(doc, pos));
+      expect(hit?.block.id).toBe("table");
+      expect(hit?.pos).toBe(pos);
+      // It enters the first cell, caret at that cell's start (R2c: the cell holding it).
+      const entry = tableEntryAt(live(doc, pos), hit!.block, hit!.pos);
+      expect(entry?.caret).toBe(0);
+      expect(entry?.spec.effects).toBeDefined();
+    }
+    // The line above stays an ordinary line.
+    expect(strandedIn(live(above, from - 1))).toBeNull();
+  });
+
+  it("a caret on a Properties block's start edge (offset 0) is stranded too: it enters the first name", () => {
+    const fm = "---\ntitle: Hi\n---\n\nbody\n";
+    const hit = strandedIn(live(fm, 0));
+    expect(hit?.block.id).toBe("frontmatter");
+    expect(hit?.pos).toBe(0);
+  });
+
+  it("is null on the line after the table, with a cell open, and in source mode", () => {
     expect(strandedIn(live(DOC, TABLE.length))).toBeNull();
     const inside = live(DOC, 3);
     const open = inside.update({ effects: setActiveEdit.of({ tableFrom: 0, row: 0, col: 0 }) }).state;

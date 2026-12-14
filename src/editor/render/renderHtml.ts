@@ -7,7 +7,7 @@ import { matchAgentTokens } from "../agentMention";
 import { mathBody, renderMath } from "../math";
 import { MERMAID_INFO } from "../mermaid";
 import { parseProps } from "../frontmatterProps";
-import { isRemoteSrc } from "../imageResolve";
+import { isRemoteSrc, markdownDestination } from "../imageResolve";
 import { standaloneMarkup, type SafeMarkup } from "../markup";
 import { hasDestination, referenceDefinitions, referenceLabelOf } from "../linkRefs";
 
@@ -104,11 +104,13 @@ export function safeImageSrc(src: string): string | null {
 
 const ENTITY = /^&(#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});$/;
 
-/** Strip one `<…>` pair from a link destination. */
-const destination = (raw: string): string => {
-  const t = raw.trim();
-  return t.startsWith("<") && t.endsWith(">") ? t.slice(1, -1) : t;
-};
+/**
+ * A destination without its `<…>` pair: the editor's one reading
+ * (`markdownDestination`). It is not %-decoded here — in the page it is a URL,
+ * where `%20` already means a space; a local image is %-decoded where it is
+ * resolved to a file (`resolveImageSrc`).
+ */
+const destination = markdownDestination;
 
 /** A link title without its quotes. */
 const titleText = (raw: string): string => raw.trim().slice(1, -1);

@@ -175,7 +175,7 @@ function collectReplacements(
           // A callout's marker (fold suffix included) renders as an icon + title
           // header; copied as the title. Read through the one callout reading
           // (`calloutOf`), so a callout nested in a list copies alike.
-          const callout = calloutOf(state, node.node);
+          const callout = calloutOf(state, node.node, tree);
           if (callout) push(callout.from, callout.markerTo, calloutTitle(callout.type));
           return;
         }

@@ -1,6 +1,7 @@
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { type EditorState, StateEffect, StateField } from "@codemirror/state";
 import { progressiveTree, treeChanged } from "../syntax";
+import { mermaidStarts } from "../docIndex";
 import {
   CACHE_LIMIT,
   diagramSize,
@@ -91,17 +92,18 @@ export function waitsForUser(state: EditorState, fence: { from: number; body: st
  */
 export function drawnMermaidBodies(state: EditorState, viewport: { from: number; to: number }): string[] {
   const bodies: { body: string; near: boolean }[] = [];
-  progressiveTree(state).iterate({
-    enter: (node) => {
-      if (node.name !== "FencedCode") return;
-      const fence = mermaidFence(state, node);
-      // A large diagram the user has not asked for is never requested (D3).
-      if (fence && !isRevealed(state, fence) && !waitsForUser(state, fence)) {
-        bodies.push({ body: fence.body, near: fence.to >= viewport.from && fence.from <= viewport.to });
-      }
-      return false;
-    },
-  });
+  // The fences come from the document index (change: editor-scale): the
+  // top-level `mermaid` fences as parsed so far, not a walk of the whole tree.
+  const top = progressiveTree(state).topNode;
+  for (const start of mermaidStarts(state)) {
+    const node = top.childAfter(start);
+    if (!node || node.from !== start) continue;
+    const fence = mermaidFence(state, node);
+    // A large diagram the user has not asked for is never requested (D3).
+    if (fence && !isRevealed(state, fence) && !waitsForUser(state, fence)) {
+      bodies.push({ body: fence.body, near: fence.to >= viewport.from && fence.from <= viewport.to });
+    }
+  }
   bodies.sort((a, b) => Number(b.near) - Number(a.near));
   return bodies.map((b) => b.body);
 }
@@ -148,8 +150,12 @@ export function pressRender(from: number, dispatch: (spec: { effects: StateEffec
   dispatch({ effects: [askDiagram.of(from), asyncRenderDone.of(null)] });
 }
 
-/** The words and button a large diagram's placeholder holds (design D4): its content slot. */
-export function largeDiagramHint(from: number, body: string): PendingContent {
+/**
+ * The words and button a large diagram's placeholder holds (design D4): its
+ * content slot. The block's start is read from the view at the press — the
+ * placeholder is mapped through edits above it, not rebuilt (change: editor-scale).
+ */
+export function largeDiagramHint(body: string): PendingContent {
   const size = diagramSize(body);
   return {
     key: `mermaid-large:${size}`,
@@ -167,7 +173,7 @@ export function largeDiagramHint(from: number, body: string): PendingContent {
       });
       button.addEventListener("click", (e) => {
         e.preventDefault();
-        pressRender(from, (spec) => view.dispatch(spec));
+        pressRender(view.posAtDOM(el), (spec) => view.dispatch(spec));
       });
       el.append(text, button);
       return el;
@@ -220,7 +226,7 @@ export const mermaidEntry: BlockEntry = {
   // A diagram not drawn before reserves a few lines, not one — enough for the
   // large-diagram hint and its button.
   pendingMinHeight: "6em",
-  widget: (state, node, range) => {
+  widget: (state, node) => {
     const fence = mermaidFence(state, node);
     if (!fence) return null;
     const drawer = diagramDrawerOf(state);
@@ -232,11 +238,11 @@ export const mermaidEntry: BlockEntry = {
     if (!out || out.kind === "pending") {
       if (!drawer || drawer.loadFailed()) return null;
       // Large: the hint until the user asks, then "Rendering…" (design D4).
-      if (waitsForUser(state, fence)) return pending({ content: largeDiagramHint(fence.from, fence.body) });
+      if (waitsForUser(state, fence)) return pending({ content: largeDiagramHint(fence.body) });
       return pending(isLargeDiagram(fence.body) ? { content: RENDERING } : {});
     }
     if (out.kind === "failed") throw new Error(out.reason);
-    return new MermaidWidget(out.value, range.from);
+    return new MermaidWidget(out.value);
   },
   // Which large blocks the user asked for, then the driver.
   extension: [

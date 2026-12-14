@@ -1,6 +1,5 @@
 import { ViewPlugin, type EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { contentZoom } from "@/lib/zoom";
 import { imageLabelRange, readImageLabel, writeImageSize } from "./imageAlt";
 import { IMAGE_HANDLE_CLASS } from "./imageElement";
 import { parseInlineSegments, type InlineSegment } from "./inlineCell";
@@ -41,16 +40,16 @@ export function dragWidth(start: number, dx: number, min: number, max: number): 
 }
 
 /**
- * The size to write for a picture dragged to `cssWidth` at content zoom `zoom`:
- * the width in document pixels, and — for a label that writes both — the height
- * by the WRITTEN ratio. Pure.
+ * The size to write for a picture dragged to `cssWidth`: the width in CSS
+ * pixels — under the whole-window zoom pointer deltas already are CSS pixels,
+ * so nothing is divided by the level (spec: 拖拽调图片尺寸) — and, for a label
+ * that writes both, the height by the WRITTEN ratio. Pure.
  */
 export function sizeToWrite(
   written: { width?: number; height?: number },
   cssWidth: number,
-  zoom: number,
 ): { width: number; height?: number } {
-  const width = Math.max(1, Math.round(cssWidth / (zoom || 1)));
+  const width = Math.max(1, Math.round(cssWidth));
   if (written.width === undefined || written.height === undefined) return { width };
   return { width, height: Math.max(1, Math.round((width * written.height) / written.width)) };
 }
@@ -154,7 +153,6 @@ class ImageResize {
     } catch {
       // A synthetic pointer (the harness) has no capture; window listeners still see it.
     }
-    const zoom = contentZoom();
     const start = img.getBoundingClientRect().width;
     const column = columnWidth(frame);
     this.drag = {
@@ -167,7 +165,7 @@ class ImageResize {
       width: start,
       before: img.style.width,
     };
-    frame.dataset.omResizing = String(Math.round(start / zoom));
+    frame.dataset.omResizing = String(Math.round(start));
     handle.setAttribute("aria-pressed", "true");
     window.addEventListener("pointermove", this.onMove, true);
     window.addEventListener("pointerup", this.onUp, true);
@@ -179,10 +177,9 @@ class ImageResize {
     const d = this.drag;
     if (!d || e.pointerId !== d.pointerId) return;
     e.preventDefault();
-    const zoom = contentZoom();
-    d.width = dragWidth(d.startWidth, e.clientX - d.startX, MIN_IMAGE_WIDTH * zoom, d.max);
+    d.width = dragWidth(d.startWidth, e.clientX - d.startX, MIN_IMAGE_WIDTH, d.max);
     d.img.style.width = `${d.width}px`;
-    d.frame.dataset.omResizing = String(Math.round(d.width / zoom));
+    d.frame.dataset.omResizing = String(Math.round(d.width));
   };
 
   private readonly onUp = (e: PointerEvent) => {
@@ -192,7 +189,7 @@ class ImageResize {
     const site = locate(this.view, d.frame);
     const label = site ? this.view.state.sliceDoc(site.from, site.to) : null;
     const edit = site && label !== null
-      ? writeImageSize(label, sizeToWrite(readImageLabel(label), d.width, contentZoom()), site.inTable)
+      ? writeImageSize(label, sizeToWrite(readImageLabel(label), d.width), site.inTable)
       : null;
     this.end();
     if (site && edit) {

@@ -1,6 +1,7 @@
-import type { EditorState, Text } from "@codemirror/state";
+import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { headingAt, headingIndex, resolveHeading, type Heading } from "./headingIndex";
+import { resolveHeading, type Heading } from "./headingIndex";
+import { headingsOfState } from "./docIndex";
 import { githubSlugs } from "./headingSlug";
 
 /**
@@ -13,24 +14,27 @@ import { githubSlugs } from "./headingSlug";
 // navigation, link completion, get_context, the sidebar chip, the signpost,
 // heading folds — is an entry of `headingIndex`, the same index
 // read/write_section anchor on. A line scan, not the syntax tree: it is total
-// (no parse budget) and the Rust disk path implements it identically.
+// (no parse budget) and the Rust disk path implements it identically. The
+// editor keeps that scan's lines in the document index and updates them over
+// what an edit touched (change: editor-scale; `docIndex.ts`).
 export type OutlineItem = Heading;
 
-const byDoc = new WeakMap<Text, Heading[]>();
-
-/** The document's headings, in order. One scan per document version. */
+/** The document's headings, in order — assembled once per document version, on demand. */
 export function outlineOf(state: EditorState): Heading[] {
-  let index = byDoc.get(state.doc);
-  if (!index) {
-    index = headingIndex(state.doc.toString());
-    byDoc.set(state.doc, index);
-  }
-  return index;
+  return headingsOfState(state);
 }
 
 /** The heading `pos` sits under ("the section you are in"), or null above the first. */
 export function headingAtPos(state: EditorState, pos: number): Heading | null {
-  return headingAt(outlineOf(state), pos);
+  const index = outlineOf(state);
+  let lo = 0;
+  let hi = index.length; // first heading after pos
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (index[mid].from <= pos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 ? index[lo - 1] : null;
 }
 
 /**

@@ -578,6 +578,12 @@ function widen(L: TableLayout, seg: RawSeg, delimiter: boolean, d: number): Tabl
  * after a foreign change reshaped the table) it is read off the current text
  * with the edited cells left out as evidence.
  *
+ * With `widenColumns: false` (the host's table policy, `EditorStateOptions.tables`;
+ * change: table-widen-opt-out) no column is widened: an edited cell that no
+ * longer fits gets only the table's margins (`| 1000000 |`) — its line is the
+ * only one that changes, and from then on it is a row off the column widths,
+ * which nothing re-pads. Cells that still fit are settled as usual.
+ *
  * `cells` are grid positions (row over header+body). Returns [] when there is
  * nothing to settle. Changes are padding-only, sorted, in doc offsets. Pure.
  */
@@ -586,6 +592,7 @@ export function settleCellsChange(
   tableFrom: number,
   cells: readonly { row: number; col: number }[],
   origin: string | null = null,
+  { widenColumns = true }: { widenColumns?: boolean } = {},
 ): TableChange[] {
   if (!cells.length || !tableRewritable(tableText) || !parseTable(tableText, tableFrom)) return [];
   const rows = rawRows(tableText, tableFrom);
@@ -602,6 +609,7 @@ export function settleCellsChange(
       (seg, c) => edited.has(`${li}:${c}`) || !seg.leftPipe || !seg.rightPipe || L.widths[c] === null || seg.width === L.widths[c],
     );
 
+  const changes: TableChange[] = [];
   const target = L.widths.slice();
   const settle: { seg: RawSeg; col: number }[] = [];
   for (const key of edited) {
@@ -609,11 +617,17 @@ export function settleCellsChange(
     const seg = rows[li]?.segs[col];
     const W = L.widths[col];
     if (!seg || !seg.leftPipe || !seg.rightPipe || W === null || !stillAligned(li)) continue;
-    target[col] = Math.max(target[col]!, L.mL + displayWidth(seg.content) + L.mR);
+    const need = L.mL + displayWidth(seg.content) + L.mR;
+    if (need > W && !widenColumns) {
+      // The host keeps its columns: this cell gets only the table's margins,
+      // on its own line; no other row moves.
+      changes.push(...repad(seg, L.mL, L.mR));
+      continue;
+    }
+    target[col] = Math.max(target[col]!, need);
     settle.push({ seg, col });
   }
 
-  const changes: TableChange[] = [];
   for (let c = 0; c < L.cols; c++) {
     const W = L.widths[c];
     const T = target[c];

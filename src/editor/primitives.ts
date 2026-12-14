@@ -1,8 +1,7 @@
 import { EditorView, ViewPlugin } from "@codemirror/view";
 import { CONTROL_SIZE, type ControlSize } from "@/components/ui/control";
 import { TEXT_METRICS, type TextTier } from "@/components/ui/type";
-import { ICON_SIZE, type IconTier } from "@/components/ui/iconMetrics";
-import { zoomed } from "./contentZoom";
+import { ICON_SIZE, ICON_STROKE_CSS, type IconTier } from "@/components/ui/iconMetrics";
 
 /**
  * THE EDITOR'S STYLE PRIMITIVES — its own classes for state, fields, buttons
@@ -40,12 +39,12 @@ export const EDITOR_STATE_CLASS = "ome-state";
 export const EDITOR_INK_MUTED_CLASS = "ome-ink-muted";
 /** Every editor glyph's `<svg>`: a block, never shrunk (`controls.ts` / `glyphSvg`). */
 export const EDITOR_GLYPH_CLASS = "ome-glyph";
-/** A content mark's glyph size: an icon tier through the content zoom (`controls.ts` / `contentMarkSvg`). */
+/** A content mark's glyph size: an icon tier, by class (`controls.ts` / `contentMarkSvg`). */
 export const contentMarkClass = (tier: IconTier): string => `ome-icon-${tier}`;
 
 /**
  * The semantic attributes that make an `.ome-state` SELECTED — the app's list
- * (`.om-state:is(…)` in index.css), each written so its specificity is ONE
+ * (`.om-state:where(…)` in index.css), each written so its specificity is ONE
  * attribute: selected and hover then tie and selected, declared after, wins.
  * (CodeMirror's style-mod splits a selector key on every comma, so the list is
  * written out part by part rather than inside one `:is()`.)
@@ -197,11 +196,14 @@ export const PRIMITIVE_STYLES: Record<string, Record<string, string>> = {
   // `style-src 'self' 'nonce-…'` blocks parsed style attributes, while these
   // rules arrive through CodeMirror's nonce'd stylesheet. A control's glyph
   // keeps its pixel size as SVG `width` / `height` attributes (presentation
-  // attributes, not styles); a content mark's size is its tier, zoomed.
-  [`.${EDITOR_GLYPH_CLASS}`]: { display: "block", flex: "none" },
+  // attributes, not styles); a content mark's size is its tier, by class. Both
+  // are CSS px: the host's page zoom scales them with the text.
+  // The drawn stroke: the host's zoom-compensated width, or ICON_STROKE
+  // (iconMetrics.ts — one rule; the SVG attribute is only the fallback).
+  [`.${EDITOR_GLYPH_CLASS}`]: { display: "block", flex: "none", strokeWidth: ICON_STROKE_CSS },
   ...Object.fromEntries(
     (Object.keys(ICON_SIZE) as IconTier[]).map((t) => {
-      const side = zoomed(`${ICON_SIZE[t]}px`);
+      const side = `${ICON_SIZE[t]}px`;
       return [`.${contentMarkClass(t)}`, { width: side, height: side }];
     }),
   ),

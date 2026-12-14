@@ -89,8 +89,10 @@ colons kept. Changing `10` to `1000000` in this table:
 +| Team    | 1000000 |      $29 |
 ```
 
-Changing it to `12` changes the `Team` line only. Clicking into a cell and leaving without a
-change writes nothing. Table commands (insert, delete or move a row or column, toggle a column's
+Changing it to `12` changes the `Team` line only. A host that shows edits as a line diff can
+turn the widening off with `tables: { widenColumns: false }`: then `1000000` changes the `Team`
+line only (`| Team    | 1000000 |      $29 |`), and that row's pipes no longer line up with the
+others. Clicking into a cell and leaving without a change writes nothing. Table commands (insert, delete or move a row or column, toggle a column's
 alignment) change the rows or the column they act on, in the table's own style. Format table is
 the one command that re-aligns a whole table. Nothing else in the file moves.
 

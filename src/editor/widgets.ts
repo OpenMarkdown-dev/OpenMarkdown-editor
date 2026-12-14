@@ -116,21 +116,23 @@ export class HrWidget extends WidgetType {
  * through the one sanitising sink (`markup.ts` — change: editor-untrusted-content).
  */
 export class BlockMathWidget extends WidgetType {
-  constructor(
-    readonly mathml: SafeMarkup,
-    readonly from: number,
-  ) {
+  /**
+   * No position: a block widget is mapped through edits above it without being
+   * rebuilt (change: editor-scale), so where it is comes from the view when it
+   * is clicked (`clickRevealsSource`), never from a number captured here.
+   */
+  constructor(readonly mathml: SafeMarkup) {
     super();
   }
   eq(other: BlockMathWidget) {
-    return other.mathml === this.mathml && other.from === this.from;
+    return other.mathml === this.mathml;
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
     wrap.className = "om-math-block";
     setMarkup(wrap, this.mathml, view);
     watchHScroll(wrap);
-    return clickRevealsSource(wrap, view, this.from);
+    return clickRevealsSource(wrap, view);
   }
   destroy(dom: HTMLElement) {
     unwatchHScroll(dom);
@@ -153,14 +155,12 @@ export class BlockMathWidget extends WidgetType {
  * one gets no floor and is fitted to the column.
  */
 export class MermaidWidget extends WidgetType {
-  constructor(
-    readonly svg: SafeMarkup,
-    readonly from: number,
-  ) {
+  /** No position, like `BlockMathWidget`: the view says where it is when clicked. */
+  constructor(readonly svg: SafeMarkup) {
     super();
   }
   eq(other: MermaidWidget) {
-    return other.svg === this.svg && other.from === this.from;
+    return other.svg === this.svg;
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
@@ -174,7 +174,7 @@ export class MermaidWidget extends WidgetType {
     const floor = box && diagramFloorWidth(box);
     if (floor && root instanceof SVGElement) root.style.minWidth = `${floor}px`;
     watchHScroll(wrap);
-    return clickRevealsSource(wrap, view, this.from);
+    return clickRevealsSource(wrap, view);
   }
   destroy(dom: HTMLElement) {
     unwatchHScroll(dom);
@@ -317,9 +317,14 @@ function atCellEdge(part: EditorView, dir: "up" | "down" | "left" | "right"): bo
 }
 
 export class TableWidget extends WidgetType {
+  /**
+   * No position (change: editor-scale): the block field maps a table's
+   * decoration through edits above it without rebuilding it, so where the
+   * table starts is read when it is needed — the edit session's `tableFrom`
+   * (mapped by `activeEditField`), else the view's position of the widget.
+   */
   constructor(
     readonly source: string,
-    readonly from: number,
     /**
      * Cell being edited in place within THIS table, or null. `epoch` counts doc
      * changes the cell's own editor did NOT make — it is what makes this widget
@@ -350,9 +355,9 @@ export class TableWidget extends WidgetType {
       // In an edit session: keep the SAME DOM across same-cell per-keystroke sync
       // so the cell editor (and its focus / IME composition) survives — source churn
       // during typing is ignored on purpose. Only a cell switch or session end
-      // (the `editing` shape changes) rebuilds. Keyed on the table start + cell.
+      // (the `editing` shape changes) rebuilds. Keyed on the cell (CodeMirror
+      // compares widgets at the same place, so the table is the same one).
       return (
-        this.from === other.from &&
         this.editing?.row === other.editing?.row &&
         this.editing?.col === other.editing?.col &&
         this.editing?.epoch === other.editing?.epoch
@@ -360,7 +365,6 @@ export class TableWidget extends WidgetType {
     }
     return (
       other.source === this.source &&
-      other.from === this.from &&
       other.mathState === this.mathState &&
       other.imageEpoch === this.imageEpoch &&
       sameMarks(other.marks, this.marks)
@@ -379,7 +383,9 @@ export class TableWidget extends WidgetType {
     wrap.appendChild(table);
     // Sideways scroll cue (./hscroll.ts); disposed in `destroy`.
     watchHScroll(wrap);
-    const model = parseTable(this.source, this.from);
+    const model = parseTable(this.source, 0);
+    // Where this table starts, read when it is needed (see the constructor).
+    const tableFrom = () => view.state.field(activeEditField, false)?.tableFrom ?? view.posAtDOM(wrap);
     // buildBlockDecorations only builds this widget for parseable tables, but
     // degrade defensively: put a single cell with the raw source rather than
     // throw (spec: 畸形表降级为源码 — never swallow content).
@@ -409,7 +415,7 @@ export class TableWidget extends WidgetType {
           // caret already says "a person is typing here").
           el.classList.add("om-table-cell-editing", "ome-state");
           el.dataset.selected = "true";
-          el.appendChild(this.buildCellEditor(view, cell.text, ri, ci, align));
+          el.appendChild(this.buildCellEditor(view, tableFrom, cell.text, ri, ci, align));
         } else {
           // Inline markdown rendered as styled DOM (detached — CM6 decorations
           // can't reach here, hence the standalone renderer). Find matches and
@@ -451,7 +457,7 @@ export class TableWidget extends WidgetType {
       }
       view.dispatch({
         effects: setActiveEdit.of({
-          tableFrom: this.from,
+          tableFrom: view.posAtDOM(wrap),
           row: action.row,
           col: action.col,
         }),
@@ -488,7 +494,7 @@ export class TableWidget extends WidgetType {
     if (Number(host.dataset.omRow) !== cell.row || Number(host.dataset.omCol) !== cell.col) {
       return false;
     }
-    const text = parseTable(this.source, this.from)?.rows[cell.row]?.cells[cell.col]?.text;
+    const text = parseTable(this.source, 0)?.rows[cell.row]?.cells[cell.col]?.text;
     if (text === undefined) return false; // the cell no longer exists
     reseedPart(part, text);
     return true;
@@ -510,7 +516,7 @@ export class TableWidget extends WidgetType {
    * the doc, and the next write then runs past the cell's pipes and swallows its
    * neighbour (change: table-cell-edit-undo / design D3).
    */
-  private buildCellEditor(view: EditorView, text: string, row: number, col: number, align: Align) {
+  private buildCellEditor(view: EditorView, tableFrom: () => number, text: string, row: number, col: number, align: Align) {
     const caret = view.state.field(activeEditField, false)?.caret;
     const host = buildPartEditor(
       view,
@@ -519,8 +525,7 @@ export class TableWidget extends WidgetType {
         sync: (value) => {
           // Locate the cell fresh: `activeEditField` tracks the table through edits
           // that landed above it. Nothing about this cell's position is cached.
-          const edit = view.state.field(activeEditField, false);
-          const range = tableRangeAt(view.state, edit?.tableFrom ?? this.from);
+          const range = tableRangeAt(view.state, tableFrom());
           const parsed = range ? parseTable(view.state.sliceDoc(range.from, range.to), range.from) : null;
           const change = parsed ? cellEditChange(parsed, row, col, value) : null;
           if (!change) {
@@ -538,7 +543,7 @@ export class TableWidget extends WidgetType {
             annotations: cellSync.of(true),
           });
         },
-        onKey: (e, part) => this.onCellKey(e, view, part, row, col),
+        onKey: (e, part) => this.onCellKey(e, view, tableFrom(), part, row, col),
       },
       { accept: tableCellInsert, caret },
     );
@@ -551,7 +556,7 @@ export class TableWidget extends WidgetType {
    * document), Esc, Tab / Shift-Tab / Enter navigation, and arrows at a cell's
    * edge (spec: 格内方向键换格). Returns true when handled.
    */
-  private onCellKey(e: KeyboardEvent, view: EditorView, part: EditorView, row: number, col: number): boolean {
+  private onCellKey(e: KeyboardEvent, view: EditorView, from: number, part: EditorView, row: number, col: number): boolean {
     // Undo / redo belong to the DOCUMENT, not to this cell (change:
     // table-cell-edit-undo / design D1): the part editor has no history of its
     // own, and `ignoreEvent` keeps CodeMirror's keymap from seeing keys pressed
@@ -565,8 +570,8 @@ export class TableWidget extends WidgetType {
     if (e.key === "Escape") {
       // Esc lands on the line after the table, in view (spec: caret-rules R8a).
       e.preventDefault();
-      const range = tableRangeAt(view.state, this.from);
-      const anchor = range ? lineAfterBlock(view.state.doc, range.to) : this.from;
+      const range = tableRangeAt(view.state, from);
+      const anchor = range ? lineAfterBlock(view.state.doc, range.to) : from;
       view.dispatch({ effects: setActiveEdit.of(null), selection: { anchor }, scrollIntoView: true });
       view.focus();
       return true;
@@ -574,7 +579,7 @@ export class TableWidget extends WidgetType {
     // Re-read the CURRENT table from the doc — this.source is the snapshot from
     // cell entry and is stale after live edits.
     const current = () => {
-      const range = tableRangeAt(view.state, this.from);
+      const range = tableRangeAt(view.state, from);
       const p = range ? parseTable(view.state.sliceDoc(range.from, range.to), range.from) : null;
       return range && p ? { range, p } : null;
     };
@@ -590,7 +595,7 @@ export class TableWidget extends WidgetType {
         exitBlock(view, t.range, nav.dir, [setActiveEdit.of(null)]);
       } else if (nav.kind === "move") {
         const caret = arrow === "right" ? "start" : "end";
-        view.dispatch({ effects: setActiveEdit.of({ tableFrom: this.from, row: nav.row, col: nav.col, caret }) });
+        view.dispatch({ effects: setActiveEdit.of({ tableFrom: from, row: nav.row, col: nav.col, caret }) });
       }
       return true; // noop at the table's first / last cell still consumes the key
     }
@@ -606,7 +611,7 @@ export class TableWidget extends WidgetType {
     const nav = tableGridNav(t.p, row, col, dir);
     if (nav.kind === "noop") return true; // consume (Shift-Tab at the very first cell)
     if (nav.kind === "move") {
-      view.dispatch({ effects: setActiveEdit.of({ tableFrom: this.from, row: nav.row, col: nav.col }) });
+      view.dispatch({ effects: setActiveEdit.of({ tableFrom: from, row: nav.row, col: nav.col }) });
       return true;
     }
     // expand: append a row and land in it — the settle of the cells typed so far,
@@ -616,7 +621,7 @@ export class TableWidget extends WidgetType {
       if (grown.kind !== "expand") return null;
       return {
         changes: grown.change,
-        effects: setActiveEdit.of({ tableFrom: this.from, row: grown.row, col: grown.col }),
+        effects: setActiveEdit.of({ tableFrom: from, row: grown.row, col: grown.col }),
         userEvent: "input",
       };
     });

@@ -75,6 +75,17 @@ describe("resolveImageSrc", () => {
     expect(resolveImageSrc("./pic.png", null, asset)).toBeNull();
   });
 
+  it("reads a pointy-bracket destination and a %-encoded name as the file they name", () => {
+    expect(resolveImageSrc("<my pic.png>", dir, asset)).toBe("asset://localhost//Users/x/notes/my pic.png");
+    expect(resolveImageSrc("my%20pic.png", dir, asset)).toBe("asset://localhost//Users/x/notes/my pic.png");
+    expect(resolveImageSrc("<./a%20b/c.png>", dir, asset)).toBe("asset://localhost//Users/x/notes/a b/c.png");
+    // Malformed escapes stay as written; an encoded `..` is still checked after decoding.
+    expect(resolveImageSrc("100%.png", dir, asset)).toBe("asset://localhost//Users/x/notes/100%.png");
+    expect(resolveImageSrc("..%2Fsecret.png", dir, asset)).toBeNull();
+    // A remote URL is not decoded.
+    expect(resolveImageSrc("<https://e.com/a%20b.png>", dir, asset)).toBe("https://e.com/a%20b.png");
+  });
+
   it("returns null for empty src", () => {
     expect(resolveImageSrc("   ", dir, asset)).toBeNull();
   });

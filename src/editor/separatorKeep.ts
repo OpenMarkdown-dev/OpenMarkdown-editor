@@ -1,4 +1,6 @@
 import { EditorState, type Extension, type Line, type Text, type Transaction, type TransactionSpec } from "@codemirror/state";
+import type { SyntaxNode } from "@lezer/common";
+import { dialectMarkdownParser } from "./dialectParser";
 import { treeUpTo } from "./syntax";
 
 /**
@@ -9,8 +11,9 @@ import { treeUpTo } from "./syntax";
  * into the one above. When user input (typing, paste, drop, IME commit) turns
  * such a lone separator into text, the same transaction also inserts one line
  * break after the edited line: the block below stays separated, and the keystroke
- * and the break are one undo step. The edited line itself keeps its GFM meaning
- * (under a table it is the table's new row; caret-rules R2c then opens its cell).
+ * and the break are one undo step. The edited line itself keeps its GFM meaning,
+ * except that column-0 text right under a table or a list item starts a
+ * paragraph (`paragraphBreak` below).
  *
  * Only for a separator directly in the document node (start state's tree):
  * blank lines inside fenced code, front matter, HTML blocks, lists and quotes
@@ -62,10 +65,66 @@ export function separatorBreak(tr: Transaction): { from: number; insert: string 
   return { from: sep.to, insert: start.lineBreak };
 }
 
-/** The N8 filter, installed once in the editor (`base.ts`). */
+/**
+ * Typing at column 0 under a table or a list starts a paragraph (spec:
+ * live-preview-editor / 块下第 0 列打字另起段落; founder decision 2026-11-28).
+ * GFM makes a non-blank line right under a table row another row, and one right
+ * under a list item's text a lazy continuation of that item — so text typed on an
+ * EMPTY line directly under either, starting at column 0, would be swallowed by
+ * the block above. User input (typing, paste, drop, IME commit) that turns such
+ * a line into text also puts one line break before the typed text, in the same
+ * transaction: the typed text is a paragraph of its own, the keystroke and the
+ * break are one undo step. It shapes the input at the edit point only; no byte
+ * the user did not touch changes (and N8, after the line, still keeps a block
+ * below separate).
+ *
+ * Decided by parsing the result, not by guessing GFM's rules: the top-level
+ * block holding the line above is parsed together with the edited line, and the
+ * break is added only when that line lands inside a `Table` or a `ListItem` that
+ * began above it. So `-` / `2. ` (a new item) and an indented line (written into
+ * the item on purpose) are left alone, as is text under a paragraph, a quote or
+ * a heading.
+ *
+ * Returns the break as a change in `tr`'s RESULT document, or null.
+ */
+export function paragraphBreak(tr: Transaction): { from: number; insert: string } | null {
+  if (!tr.docChanged || !USER_INPUT.some((e) => tr.isUserEvent(e))) return null;
+  const ranges: { fromA: number; toA: number; fromB: number; toB: number }[] = [];
+  tr.changes.iterChanges((fromA, toA, fromB, toB) => ranges.push({ fromA, toA, fromB, toB }));
+  if (ranges.length !== 1) return null;
+  const { fromA, toA, fromB, toB } = ranges[0];
+  const start = tr.startState;
+  const line = start.doc.lineAt(fromA);
+  // An empty line, typed into from its start (column 0), the line above it not blank.
+  if (line.length !== 0 || toA !== fromA || toB === fromB || line.number === 1) return null;
+  const above = start.doc.line(line.number - 1);
+  if (isBlank(above)) return null;
+  // The top-level block the line above belongs to (complete through it).
+  let top: SyntaxNode | null = treeUpTo(start, above.to).resolveInner(above.to, -1);
+  while (top?.parent && top.parent.name !== "Document") top = top.parent;
+  if (!top || top.name === "Document" || top.from > above.from) return null;
+  // Parse that block with the edited line as it now reads.
+  const doc = tr.newDoc;
+  const edited = doc.lineAt(fromB);
+  // Text at column 0: a line typed indented belongs to the item on purpose.
+  if (edited.from !== fromB || isBlank(edited) || /^[ \t]/.test(edited.text)) return null;
+  const base = top.from;
+  const tree = dialectMarkdownParser.parse(doc.sliceString(base, edited.to));
+  const at = fromB - base;
+  for (let n: SyntaxNode | null = tree.resolveInner(at, 1); n; n = n.parent) {
+    if ((n.name === "Table" || n.name === "ListItem") && n.from < at) return { from: fromB, insert: start.lineBreak };
+  }
+  return null;
+}
+
+/** The input filter (N8 + the paragraph break), installed once in the editor (`base.ts`). */
 export const separatorKeepsBlocks: Extension = EditorState.transactionFilter.of((tr) => {
   const add = separatorBreak(tr);
-  if (!add) return tr;
-  const spec: TransactionSpec = { changes: add };
-  return [tr, spec];
+  const before = paragraphBreak(tr);
+  if (!add && !before) return tr;
+  const specs: TransactionSpec[] = [];
+  if (add) specs.push({ changes: add });
+  // In the result document; N8's break sits after the edited line, so it does not move this one.
+  if (before) specs.push({ changes: before, sequential: true });
+  return [tr, ...specs];
 });

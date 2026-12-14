@@ -26,3 +26,25 @@
 export const ICON_SIZE = { chrome: 16, control: 14, inline: 12, empty: 24 } as const;
 export type IconTier = keyof typeof ICON_SIZE;
 export const ICON_STROKE = 1.5;
+
+/**
+ * STROKE COMPENSATION UNDER THE WINDOW ZOOM (change whole-window-zoom; founder
+ * hand test 2026-12-07). The page zoom scales a glyph's stroke linearly, while
+ * SF Pro's optical sizing thins text at larger sizes — at 150–200% the icons
+ * read clearly heavier than the text beside them. So the DRAWN stroke is
+ * `ICON_STROKE / √zoom`: one rule, here. src/lib/zoom.ts (the one zoom source)
+ * writes it to `ICON_STROKE_VAR` on <html> whenever the level changes; every
+ * glyph reads it through `ICON_STROKE_CSS` (the app's <Icon> as a style, the
+ * editor's glyphs through their class), falling back to ICON_STROKE where no
+ * host sets it. No call site computes a stroke; gate `icon-stroke-var`.
+ */
+export const ICON_STROKE_VAR = "--om-icon-stroke";
+
+/** The stroke to draw at window zoom `zoom`. Pure. */
+export function iconStroke(zoom: number): number {
+  const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  return Math.round((ICON_STROKE / Math.sqrt(z)) * 1000) / 1000;
+}
+
+/** The CSS value every glyph's stroke reads: the compensated width, or the plain one. */
+export const ICON_STROKE_CSS = `var(${ICON_STROKE_VAR}, ${ICON_STROKE})`;

@@ -3,7 +3,6 @@ import { HSCROLL_STYLE } from "./hscroll";
 import { EditorView } from "@codemirror/view";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
-import { zoomed } from "./contentZoom";
 import { insetStyles } from "./insets/decorate";
 import { COVERED_ATTR, HOST_CLASS, HOST_INLINE_CLASS, LANDING_ATTR } from "./selectionPaint";
 import { AUTO_HEIGHT_CLASS, TABLE_CELL_BOX, TYPE_SCALE, editorTokenDefaults, headingType } from "./tokens";
@@ -150,10 +149,10 @@ export const CODE_TYPE = { fontFamily: "var(--ome-font-mono)", fontSize: TYPE_SC
 export const editorLayoutTheme = EditorView.theme({
   "&": {
     height: "100%",
-    // The content zoom's editor share (spec: UI 缩放; ./contentZoom.ts): every
-    // size inside the document is in em, so this one root size scales it all.
-    // The size itself is a token (`--ome-font-size`, default TYPE_SCALE's).
-    fontSize: zoomed("var(--ome-font-size)"),
+    // Every size inside the document is in em, so this one root size sets it
+    // all. The size itself is a token (`--ome-font-size`, default TYPE_SCALE's).
+    // No zoom here: the host zooms the whole page (spec: workspace-shell / UI 缩放).
+    fontSize: "var(--ome-font-size)",
   },
   "& > .cm-scroller": {
     // The prose stack is a token (its default and CJK fallbacks: ./tokens.ts).
@@ -185,9 +184,9 @@ export const editorLayoutTheme = EditorView.theme({
     // (auto-margin + 2.5rem content-pad) x-position exactly; on a narrow pane the
     // scroller pad reproduces the old inset. Only the box drawSelection tracks
     // shrinks — from padded box to text column — which is the whole fix.
-    // Scales with the content zoom so a line keeps its measure (./contentZoom.ts).
-    // The measure is a token (`--ome-content-width`, default TYPE_SCALE's).
-    maxWidth: zoomed("var(--ome-content-width)"),
+    // The measure is a token (`--ome-content-width`, default TYPE_SCALE's); the
+    // host's page zoom scales it with the text, so a line keeps its measure.
+    maxWidth: "var(--ome-content-width)",
     margin: "0 auto",
     // Zero horizontal (moved to the scroller, see above) — keep it at 0 so no padding
     // re-inflates the box the selection layer measures.
@@ -629,7 +628,7 @@ export const editorMarkTheme = EditorView.theme({
   // The block lays out by ITS OWN width, never the viewport's (change:
   // demo-phone-and-list-indent, design D3; spec: Properties 块按自身宽度排版): it is
   // a size container, and below 26em of its own type (≈374px at the default
-  // size; em so the content zoom scales it) each row stacks — name and ✕ on
+  // size; em so it follows the root font size) each row stacks — name and ✕ on
   // one line, the value under it across the full row. An embedded editor's
   // width is not the viewport's, so a media query would be wrong in a side panel.
   ".om-props": {

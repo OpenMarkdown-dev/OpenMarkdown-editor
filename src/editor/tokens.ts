@@ -99,7 +99,7 @@ export const EDITOR_TOKENS = {
   "state-hover": { light: "oklch(0.25 0.01 95 / 0.05)", dark: "oklch(0.87 0.005 270 / 0.07)" },
   "state-selected": { light: "oklch(0.25 0.01 95 / 0.09)", dark: "oklch(0.87 0.005 270 / 0.12)" },
   /** The one control corner (and a state fill's). */
-  radius: "6px",
+  radius: "8px",
   /**
    * The document's prose stack. CJK fallbacks: the Chinese faces carry no
    * Hangul, so Korean names its own (change: i18n-korean) — Apple SD Gothic

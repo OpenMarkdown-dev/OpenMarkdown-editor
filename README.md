@@ -227,6 +227,7 @@ Builds a CodeMirror `EditorState` with the whole editor installed. Every option 
 | `fromState` | CodeMirror `EditorState` | none | Take over an existing CodeMirror state: its document, selection and undo history. `doc` and `selection` are then ignored. |
 | `checkSpelling` | `boolean` | `true` | Draw spelling squiggles when the environment's `spell` service is on. |
 | `diagrams` | `boolean` | `true` | Render ```` ```mermaid ```` fences as diagrams (with the built-in Mermaid or your `renderDiagram`). With `false` they stay code blocks and nothing is loaded. |
+| `tables` | `{ widenColumns?: boolean }` | `{ widenColumns: true }` | How a table cell edit may write the table. `widenColumns: false`: when new text no longer fits an aligned table's column, the column is not widened; the edited cell gets just the table's margin and no other line changes (for a host that shows edits as a line diff). |
 | `codeLanguages` | `LanguageDescription[]` | none | Highlight fenced code in these languages, matched by the fence's info string, e.g. `languages` from `@codemirror/language-data`. Each loads on first use. Without it, code blocks are plain. |
 | `extensions` | CodeMirror `Extension` or an array of them | none | Your own CodeMirror extensions, installed beside the editor's in every mode. |
 | `height` | `"fill" \| "auto"` | `"fill"` | `"fill"`: the editor fills its parent (give the parent a height) and scrolls inside it. `"auto"`: it is as tall as its content and grows as you type, like a form field. |

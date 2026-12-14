@@ -2,7 +2,6 @@ import { ViewPlugin, type EditorView } from "@codemirror/view";
 import { editorString } from "./strings";
 import type { ImageLabel } from "./imageAlt";
 import { editorIconButton } from "./controls";
-import { zoomed } from "./contentZoom";
 import { clearPending, imageSizeKey, markPending, rememberSize, rememberedSize } from "./blocks/pending";
 
 /**
@@ -24,8 +23,9 @@ import { clearPending, imageSizeKey, markPending, rememberSize, rememberedSize }
  * box rule — capped at the column (`maxWidth: 100%`), height following the
  * ratio (`height: auto`) — is `.om-image` in `theme.ts`, once.
  *
- * - width → `zoomed("<w>px")`: the document scales by font size, so a written
- *   pixel is a document pixel and goes through the content zoom's one door;
+ * - width → `<w>px`: a written pixel is a CSS pixel; the host's whole-window
+ *   zoom scales it with the text (spec: workspace-shell / UI 缩放), so it is
+ *   never multiplied by a zoom here;
  * - width and height → also `aspect-ratio: w / h`: the written ratio wins over
  *   the picture's own (stretched, never cropped), and the box is reserved
  *   before the picture loads.
@@ -35,9 +35,9 @@ import { clearPending, imageSizeKey, markPending, rememberSize, rememberedSize }
  * - no written height, the picture's own size `natural` known (it has loaded,
  *   now or earlier this session — change: render-placeholder-size, design D6)
  *   → also `aspect-ratio` from it, so the box holds the picture's height before
- *   its pixels arrive; and with no written width, `zoomed("<natural>px")` too:
- *   a picture pixel is a document pixel, so an unsized picture scales with the
- *   text like a sized one (change: image-resize, design D1). Unknown: nothing,
+ *   its pixels arrive; and with no written width, `<natural>px` too: a picture
+ *   pixel is a CSS pixel, so an unsized picture scales with the text like a
+ *   sized one (change: image-resize, design D1). Unknown: nothing,
  *   the picture's own size (the frame is the placeholder meanwhile).
  */
 export function imageBoxStyle(
@@ -45,12 +45,12 @@ export function imageBoxStyle(
   natural?: { width: number; height: number },
 ): { width?: string; aspectRatio?: string } {
   if (size.width !== undefined && size.height !== undefined) {
-    return { width: zoomed(`${size.width}px`), aspectRatio: `${size.width} / ${size.height}` };
+    return { width: `${size.width}px`, aspectRatio: `${size.width} / ${size.height}` };
   }
   const known = natural && natural.width > 0 && natural.height > 0 ? natural : undefined;
   const ratio = known ? { aspectRatio: `${known.width} / ${known.height}` } : {};
-  if (size.width !== undefined) return { width: zoomed(`${size.width}px`), ...ratio };
-  return known ? { width: zoomed(`${known.width}px`), ...ratio } : {};
+  if (size.width !== undefined) return { width: `${size.width}px`, ...ratio };
+  return known ? { width: `${known.width}px`, ...ratio } : {};
 }
 
 /** The placeholder's floor for a picture of unknown size (design D6, the minimum). */

@@ -11,7 +11,7 @@ import {
 } from "@codemirror/view";
 import { editorString } from "./strings";
 import { editorIconButton } from "./controls";
-import { outlineOf } from "./outline";
+import { headingLineAt, headingLinesIn, sectionEnd, type HeadingMark } from "./docIndex";
 
 /**
  * One foldable ATX heading and its current fold state (change:
@@ -41,10 +41,15 @@ export function headingFoldRange(
   lineStart: number,
   lineEnd: number,
 ): { from: number; to: number } | null {
-  const heading = outlineOf(state).find((h) => h.from === lineStart);
-  if (!heading) return null;
-  let last = state.doc.lineAt(Math.max(heading.from, heading.to - 1));
-  while (last.from > lineStart && !/\S/.test(last.text)) last = state.doc.line(last.number - 1);
+  const heading = headingLineAt(state, lineStart);
+  return heading ? foldOf(state, heading, lineEnd) : null;
+}
+
+/** The fold of `heading`, whose line ends at `lineEnd` — local: its own section, read off the index. */
+function foldOf(state: EditorState, heading: HeadingMark, lineEnd: number): { from: number; to: number } | null {
+  const to = sectionEnd(state, heading);
+  let last = state.doc.lineAt(Math.max(heading.from, to - 1));
+  while (last.from > heading.from && !/\S/.test(last.text)) last = state.doc.line(last.number - 1);
   return last.to > lineEnd ? { from: lineEnd, to: last.to } : null;
 }
 
@@ -52,15 +57,18 @@ export function headingFoldRange(
 export const headingFoldService = Prec.high(foldService.of(headingFoldRange));
 
 /**
- * Every heading of the model whose section has something to fold, with its
- * fold range and whether it is currently folded (design D1).
+ * Every heading of the model starting in `[from, to]` (the whole document by
+ * default) whose section has something to fold, with its fold range and
+ * whether it is currently folded (design D1). The handles ask for the visible
+ * ranges only (change: editor-scale): each heading's range is read off the
+ * document index, so the work is the headings on screen, not the document.
  */
-export function headingFolds(state: EditorState): HeadingFold[] {
+export function headingFolds(state: EditorState, from = 0, to = state.doc.length): HeadingFold[] {
   const folded = foldedRanges(state);
   const out: HeadingFold[] = [];
-  for (const h of outlineOf(state)) {
+  for (const h of headingLinesIn(state, from, to)) {
     const line = state.doc.lineAt(h.from);
-    const range = headingFoldRange(state, line.from, line.to);
+    const range = foldOf(state, h, line.to);
     if (!range) continue;
     // Folded iff a folded range STARTS exactly at this heading's fold start
     // (each heading's fold begins at its unique line end). Matching on overlap
@@ -152,23 +160,25 @@ export class FoldToggleWidget extends WidgetType {
   }
 }
 
-function buildDecorations(view: EditorView): DecorationSet {
+/** The handles over `ranges` (the view's visible ranges) — pure, so the scale gate can time it. */
+export function headingFoldDecorations(state: EditorState, ranges: readonly { from: number; to: number }[]): DecorationSet {
   const deco: Range<Decoration>[] = [];
-  for (const f of headingFolds(view.state)) {
-    // Only decorate headings in the rendered viewport (headings are sparse; the
-    // per-line filter is cheap).
-    if (!view.visibleRanges.some((r) => f.lineFrom >= r.from && f.lineFrom <= r.to)) continue;
-    // Line decoration first (lowest sort side), then the point widget — both at
-    // the line start; Decoration.set(…, true) sorts them into the required order.
-    deco.push(Decoration.line({ class: "om-fold-heading" }).range(f.lineFrom));
-    deco.push(
-      Decoration.widget({ widget: new FoldToggleWidget(f.range, f.folded), side: -1 }).range(
-        f.lineFrom,
-      ),
-    );
+  for (const r of ranges) {
+    for (const f of headingFolds(state, r.from, r.to)) {
+      // Line decoration first (lowest sort side), then the point widget — both at
+      // the line start; Decoration.set(…, true) sorts them into the required order.
+      deco.push(Decoration.line({ class: "om-fold-heading" }).range(f.lineFrom));
+      deco.push(
+        Decoration.widget({ widget: new FoldToggleWidget(f.range, f.folded), side: -1 }).range(
+          f.lineFrom,
+        ),
+      );
+    }
   }
   return Decoration.set(deco, true);
 }
+
+const buildDecorations = (view: EditorView): DecorationSet => headingFoldDecorations(view.state, view.visibleRanges);
 
 /**
  * Editor extension: the inline heading fold handles. Rebuilds when the

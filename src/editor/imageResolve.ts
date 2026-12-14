@@ -15,6 +15,25 @@ export function isRemoteSrc(src: string): boolean {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(src);
 }
 
+/**
+ * A Markdown destination as written, without its CommonMark pointy brackets:
+ * `![x](<my pic.png>)` arrives with them (the grammar's URL node includes
+ * them); the destination is inside. Trimmed. Links and images both read it.
+ */
+export function markdownDestination(raw: string): string {
+  const trimmed = raw.trim();
+  return /^<[^<>]*>$/.test(trimmed) ? trimmed.slice(1, -1).trim() : trimmed;
+}
+
+/** decodeURIComponent that never throws on a malformed sequence (`%`, `%zz`): those stay as written. */
+export function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
 /** Collapse `.`/`..` segments in a POSIX path (no FS access). */
 export function normalizePosix(path: string): string {
   const isAbs = path.startsWith("/");
@@ -39,8 +58,10 @@ export function withinDir(abs: string, dir: string): boolean {
 }
 
 /**
- * Resolve a markdown image `src`:
+ * Resolve a markdown image `src` (pointy brackets removed, `markdownDestination`):
  * - remote / data / any `scheme:` URL → returned unchanged;
+ * - a local path is `%`-decoded first (Markdown often writes a space as `%20`;
+ *   a malformed sequence stays as written), like a link's (`linkResolve.ts`);
  * - local path (relative to `docDir`, or absolute) that stays within `docDir` →
  *   `toAssetUrl(absolutePath)`;
  * - no `docDir` (browser dev / unsaved), or a local path that escapes `docDir`
@@ -51,10 +72,11 @@ export function resolveImageSrc(
   docDir: string | null,
   toAssetUrl: (absPath: string) => string,
 ): string | null {
-  const src = rawSrc.trim();
-  if (!src) return null;
-  if (isRemoteSrc(src)) return src;
+  const dest = markdownDestination(rawSrc);
+  if (!dest) return null;
+  if (isRemoteSrc(dest)) return dest;
   if (!docDir) return null;
+  const src = safeDecode(dest);
   const abs = src.startsWith("/")
     ? normalizePosix(src)
     : normalizePosix(docDir + "/" + src);

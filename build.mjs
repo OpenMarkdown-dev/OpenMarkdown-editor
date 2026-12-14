@@ -35,9 +35,11 @@
 import { build, transformWithEsbuild } from "vite";
 import { rollup } from "rollup";
 import dts from "rollup-plugin-dts";
+import ts from "typescript";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const pkgDir = dirname(fileURLToPath(import.meta.url));
 /**
@@ -48,8 +50,8 @@ const pkgDir = dirname(fileURLToPath(import.meta.url));
  *     the repo root beside `src/editor/`.
  */
 const repo = existsSync(join(pkgDir, "src/editor")) ? pkgDir : resolve(pkgDir, "../..");
-const dist = join(pkgDir, "dist");
-const meta = join(pkgDir, ".build");
+const DIST = join(pkgDir, "dist");
+const META = join(pkgDir, ".build");
 /** The package's entries: name → source. Each is `exports["./<name>"]` (index: "."). */
 export const ENTRIES = {
   index: join(pkgDir, "src/index.ts"),
@@ -181,7 +183,139 @@ function licenseBanner(mods) {
   return `/*!\n${body.replace(/\*\//g, "* /")}\n*/\n`;
 }
 
-export async function buildEditorPackage({ updateApi = false, quiet = false } = {}) {
+/**
+ * Size budgets, gzip KB (spec: editor-package / 体积预算). `entryKb`: each
+ * entry with the chunks it imports statically, as shipped — unminified (an
+ * embedder minifies), without comments. `browserKb`: each single-file browser
+ * build, minified, without its license notices. Read by `npm run check:editor`
+ * and by `size.gate.test.ts` in `npm test`. Raising one is a decision.
+ */
+export const SIZE_BUDGET = { entryKb: 90, browserKb: 320 };
+
+/**
+ * The comments a shipped JS file may carry: license notices (`/*!`), and the
+ * annotations an embedder's bundler reads — `@__PURE__` / `#__PURE__` /
+ * `@__NO_SIDE_EFFECTS__` for tree-shaking, `@vite-ignore` / `webpack…` on an
+ * `import()`. Every other comment is the repo's own working notes and is
+ * dropped from the build (spec: editor-package / 发布的代码与类型声明不含内部注释).
+ */
+const KEPT_COMMENT = /^\/\*!|^\/\*\s*(?:[@#]__(?:PURE|NO_SIDE_EFFECTS)__|@vite-ignore|webpack\w+:[^*]*)\s*\*\/$/;
+
+/** Every comment in a JS file, found by the TypeScript parser (never in a string, template or regex). */
+export function commentsIn(code) {
+  const sf = ts.createSourceFile("x.js", code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  const found = new Map();
+  const add = (ranges) => {
+    for (const r of ranges ?? []) found.set(r.pos, { pos: r.pos, end: r.end, text: code.slice(r.pos, r.end), kept: KEPT_COMMENT.test(code.slice(r.pos, r.end)) });
+  };
+  const visit = (node) => {
+    add(ts.getLeadingCommentRanges(code, node.pos));
+    add(ts.getTrailingCommentRanges(code, node.end));
+    // A JSDoc node lies inside its comment: its children are not code.
+    for (const child of node.getChildren(sf)) if (child.kind < ts.SyntaxKind.FirstJSDocNode || child.kind > ts.SyntaxKind.LastJSDocNode) visit(child);
+  };
+  visit(sf);
+  return [...found.values()].sort((a, b) => a.pos - b.pos);
+}
+
+/**
+ * `code` without the comments `KEPT_COMMENT` does not keep; nothing else
+ * changes. A comment alone on its line(s) takes its line with it; one after
+ * code on a line takes the blanks before it; one between two tokens leaves a
+ * space (a newline if it spanned lines, so no statement runs into the next).
+ */
+export function stripComments(code) {
+  let out = "";
+  let at = 0;
+  for (const c of commentsIn(code)) {
+    if (c.kept || c.pos < at) continue;
+    let from = c.pos;
+    while (from > at && (code[from - 1] === " " || code[from - 1] === "\t")) from--;
+    let to = c.end;
+    while (to < code.length && (code[to] === " " || code[to] === "\t")) to++;
+    const lineStart = from === 0 || code[from - 1] === "\n";
+    const lineEnd = to === code.length || code[to] === "\n" || code[to] === "\r";
+    out += code.slice(at, from);
+    if (lineStart && lineEnd) {
+      if (code[to] === "\r") to++;
+      if (code[to] === "\n") to++;
+    } else if (lineEnd) {
+      // trailing: the line ends here; keep its newline
+    } else if (lineStart) {
+      out += code.slice(from, c.pos); // the line's indent, before the code that follows
+    } else {
+      out += c.text.includes("\n") ? "\n" : " ";
+    }
+    at = to;
+  }
+  return out + code.slice(at);
+}
+
+/** A file in `dir` and every file in `dir` it imports statically (relative specifiers). */
+export function staticClosure(dir, file) {
+  const seen = new Set([file]);
+  for (const f of seen) {
+    const text = readFileSync(join(dir, f), "utf8");
+    for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*)["']\.\/([^"']+)["']/g)) seen.add(m[1]);
+  }
+  return [...seen];
+}
+
+/** gzip (level 9) of `text`, in KB. */
+export const gzipKb = (text) => gzipSync(typeof text === "string" ? Buffer.from(text) : text, { level: 9 }).length / 1024;
+
+/** A browser build's code without its leading license notices. */
+export const withoutLicenseBanner = (text) => text.replace(/^\/\*![\s\S]*?\*\/\n/, "");
+
+/**
+ * The sizes `SIZE_BUDGET` caps, measured on a built `dir`: each entry with its
+ * static closure, and each browser build without its license notices.
+ */
+export function measureSizes(dir = DIST) {
+  const entries = Object.keys(ENTRIES).map((name) => {
+    const file = `${name}.js`;
+    const closure = staticClosure(dir, file);
+    return { file, closure, kb: closure.reduce((n, f) => n + gzipKb(readFileSync(join(dir, f))), 0), budget: SIZE_BUDGET.entryKb };
+  });
+  const browser = Object.entries(BROWSER_BUILDS).map(([file, entry]) => {
+    const text = existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : "";
+    const code = withoutLicenseBanner(text);
+    return { file, entry, kb: gzipKb(code), minKb: code.length / 1024, bannerKb: (text.length - code.length) / 1024, budget: SIZE_BUDGET.browserKb };
+  });
+  return { entries, browser };
+}
+
+/** Every comment in the shipped JS of a built `dir` that is not a license notice or a bundler annotation. */
+export function internalComments(dir = DIST) {
+  return DIST_FILES.filter((f) => f.endsWith(".js")).flatMap((f) => {
+    const file = f.slice("dist/".length);
+    if (!existsSync(join(dir, file))) return [];
+    const code = readFileSync(join(dir, file), "utf8");
+    return commentsIn(code)
+      .filter((c) => !c.kept)
+      .map((c) => ({ file, line: code.slice(0, c.pos).split("\n").length, text: c.text.split("\n")[0].slice(0, 100) }));
+  });
+}
+
+/**
+ * Build the package into `dist` (default `packages/editor/dist`), its module
+ * lists into `meta`. Whatever NODE_ENV the caller runs under (vitest sets
+ * `test`), the build is a production one: Vite reads `import.meta.env.DEV`
+ * from a NODE_ENV that is set, and a non-production one would ship the
+ * dev-only probes and asserts.
+ */
+export async function buildEditorPackage(options = {}) {
+  const callerEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    return await buildInto(options);
+  } finally {
+    if (callerEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = callerEnv;
+  }
+}
+
+async function buildInto({ updateApi = false, quiet = false, dist = DIST, meta = META } = {}) {
   rmSync(dist, { recursive: true, force: true });
   mkdirSync(meta, { recursive: true });
 
@@ -241,6 +375,14 @@ export async function buildEditorPackage({ updateApi = false, quiet = false } = 
     },
   });
   writeFileSync(join(meta, "modules.json"), JSON.stringify(modules, null, 2) + "\n");
+  // The entries and chunks ship unminified, so an embedder can read and step
+  // through them — but not with the repo's working notes: every comment but
+  // the kept kinds is dropped here (the browser builds lose theirs when
+  // minified below).
+  for (const file of readdirSync(dist).filter((f) => f.endsWith(".js"))) {
+    const path = join(dist, file);
+    writeFileSync(path, stripComments(readFileSync(path, "utf8")));
+  }
 
   const browserModules = {};
   for (const [file, entry] of Object.entries(BROWSER_BUILDS)) {

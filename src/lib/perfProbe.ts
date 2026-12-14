@@ -47,8 +47,14 @@ function readEnabled(): boolean {
   }
 }
 
-/** Read once at module load; toggling requires a reload. */
-export const perfProbeEnabled = readEnabled();
+/**
+ * Read once at module load; toggling requires a reload. The `import.meta.env.DEV &&`
+ * makes it a build-time `false` in every production build (the app's and the
+ * editor package's), so the bundler drops each guarded timing site and the probes
+ * themselves — the published package ships no probe code at all, not dead code
+ * behind a runtime flag.
+ */
+export const perfProbeEnabled = import.meta.env.DEV && readEnabled();
 
 let lastBuildMs = 0;
 let lastToStringMs = 0;
@@ -91,7 +97,9 @@ let pending = false;
  * only when `perfProbeEnabled`. Logs A alongside the last build (B) and toString
  * times, so one line shows perceived latency and its two main compute costs.
  */
-export const keystrokeProbe: Extension = EditorView.domEventHandlers({
+// Pure (no side effect at module load), so a production build whose editor never
+// adds it — `perfProbeEnabled` is a build-time `false` there — drops it whole.
+export const keystrokeProbe: Extension = /* @__PURE__ */ EditorView.domEventHandlers({
   keydown: () => {
     if (pending) return false;
     pending = true;

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { goldenState } from "../structure/golden";
 import { calloutOf, lineContainers, newStackCache } from "./stack";
 import type { Layer } from "./compose";
-import { treeUpTo } from "../syntax";
+import { progressiveTree, treeUpTo } from "../syntax";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { composeInset } from "./compose";
@@ -10,7 +10,7 @@ import { TASK_BOX, add, css, listBox, sub, type Len } from "./metrics";
 
 function stacks(doc: string): Array<Layer[] | null> {
   const state = goldenState(doc + "‸");
-  const cache = newStackCache();
+  const cache = newStackCache(progressiveTree(state));
   const out: Array<Layer[] | null> = [];
   for (let ln = 1; ln <= state.doc.lines; ln++) out.push(lineContainers(state, state.doc.line(ln), cache)?.layers ?? null);
   return out;
@@ -40,7 +40,7 @@ const short = (s: Layer[] | null) =>
 
 function leads(doc: string): Record<number, { lead: string[]; gap: string[] }> {
   const state = goldenState(doc + "‸");
-  const cache = newStackCache();
+  const cache = newStackCache(progressiveTree(state));
   const out: Record<number, { lead: string[]; gap: string[] }> = {};
   for (let ln = 1; ln <= state.doc.lines; ln++) {
     const c = lineContainers(state, state.doc.line(ln), cache);
@@ -129,7 +129,7 @@ describe("calloutOf — 与渲染头部共用", () => {
     const state = goldenState("- x\n  > [!WARNING]\n  > body‸");
     let quote: import("@lezer/common").SyntaxNode | null = null;
     treeUpTo(state, state.doc.length).iterate({ enter: (n) => { if (n.name === "Blockquote") quote = n.node; } });
-    const c = calloutOf(state, quote!);
+    const c = calloutOf(state, quote!, treeUpTo(state, state.doc.length));
     expect(c?.type).toBe("warning");
     expect(state.sliceDoc(c!.from, c!.from + 2)).toBe("[!");
   });
@@ -138,13 +138,13 @@ describe("calloutOf — 与渲染头部共用", () => {
     const state = goldenState("- x\n  > [!note]-\n  > body‸");
     let quote: import("@lezer/common").SyntaxNode | null = null;
     treeUpTo(state, state.doc.length).iterate({ enter: (n) => { if (n.name === "Blockquote") quote = n.node; } });
-    const c = calloutOf(state, quote!);
+    const c = calloutOf(state, quote!, treeUpTo(state, state.doc.length));
     expect(c?.suffix).toBe("-");
     expect(state.sliceDoc(c!.from, c!.markerTo)).toBe("[!note]-");
     const plain = goldenState("> [!tip]\n> b‸");
     let q: import("@lezer/common").SyntaxNode | null = null;
     treeUpTo(plain, plain.doc.length).iterate({ enter: (n) => { if (n.name === "Blockquote") q = n.node; } });
-    const p = calloutOf(plain, q!);
+    const p = calloutOf(plain, q!, treeUpTo(plain, plain.doc.length));
     expect(p?.suffix).toBeNull();
     expect(plain.sliceDoc(p!.from, p!.markerTo)).toBe("[!tip]");
   });
@@ -153,7 +153,7 @@ describe("calloutOf — 与渲染头部共用", () => {
     const plain = goldenState("> [!FOOBAR]‸");
     let q: import("@lezer/common").SyntaxNode | null = null;
     treeUpTo(plain, plain.doc.length).iterate({ enter: (n) => { if (n.name === "Blockquote") q = n.node; } });
-    expect(calloutOf(plain, q!)).toBeNull();
+    expect(calloutOf(plain, q!, treeUpTo(plain, plain.doc.length))).toBeNull();
   });
 });
 
@@ -189,7 +189,7 @@ describe("one marker box per list — every list kind (gate)", () => {
   for (const k of kinds) {
     it(k.name, () => {
       const state = goldenState(k.doc + "‸");
-      const cache = newStackCache();
+      const cache = newStackCache(progressiveTree(state));
       let parent: { content: Len; box: Len } | null = null;
       const tops: Len[] = [];
       for (let ln = 1; ln <= state.doc.lines; ln++) {
@@ -224,5 +224,20 @@ describe("one marker box per list — every list kind (gate)", () => {
   it("compose.ts has no task term (it does not import TASK_BOX)", () => {
     const src = readFileSync(fileURLToPath(new URL("./compose.ts", import.meta.url)), "utf8");
     expect(src).not.toMatch(/\bTASK_BOX\b/);
+  });
+});
+
+describe("past the parse (change: editor-scale)", () => {
+  it("a line the parse has not reached is in no container until it is; then it is", async () => {
+    const { createEditorState } = await import("..");
+    const { withCompleteTree } = await import("../syntax");
+    // Far more than the 3000 characters a new state parses up front.
+    const doc = "para ".repeat(40_000) + "\n\n- item\n  > quote\n";
+    const fresh = createEditorState({ doc });
+    const line = fresh.doc.line(fresh.doc.lines - 1); // "  > quote"
+    expect(lineContainers(fresh, line, newStackCache(progressiveTree(fresh)))).toBeNull();
+    const parsed = withCompleteTree(fresh);
+    const kinds = lineContainers(parsed, line, newStackCache(progressiveTree(parsed)))?.layers.map((l) => l.kind);
+    expect(kinds).toEqual(["list", "quote"]);
   });
 });
